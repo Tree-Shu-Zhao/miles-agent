@@ -4,7 +4,7 @@
 Two layers:
 - The launch platform, shared by EVERY recipe: ``LaunchArgs`` (model, paths,
   model-family plumbing), the checkpoint conversion (``prepare``), the stale
-  process ``cleanup``, checkpoints with resume and the preemption sentinel
+  process ``cleanup``, checkpoints with resume and the save trigger
   (``checkpoint_args``), the session server, router and agent hooks
   (``session_args``), the engines' parser (``sglang_args``), the actors'
   environment (``build_extra_env_vars``) and the submission (``launch``).
@@ -312,10 +312,11 @@ class LaunchArgs(U.ExecuteTrainConfig):
     sglang_moe_runner_backend: str = ""
 
     save_interval: int = 50
-    # File whose appearance makes miles save the last trained step and stop
-    # (--preempt-sentinel); a scheduler wrapper raises it on the preemption and
-    # time-limit signals (docs/cluster.md, "C. preemption / time limit"). "" = off.
-    preempt_sentinel: str = ""
+    # File whose appearance makes miles save at its next train step and remove it
+    # once the save is on disk (miles' --save-trigger-sentinel). scripts/run_local.sh
+    # raises it when the job's preempt sentinel appears, then stops the driver
+    # (docs/cluster.md, "C. preemption / time limit"). "" = off.
+    save_trigger_sentinel: str = ""
     # The R2S pilot dump: OPD_GENERATE_FN (installed whatever the algo) appends
     # every training episode, in token space, to <save_dir>/opd_dump, which the
     # actors learn as MILES_OPD_DUMP_DIR - the one carrier, read by the hook and
@@ -400,13 +401,16 @@ class BaseScriptArgs(LaunchArgs):
     # TCOD protocol runs use 42 (the webshop recipe pins it).
     seed: int = 1234
     # The trainer's packing budget by default (--max-tokens-per-gpu, below) and
-    # miles' --rollout-max-context-len, which the session-server path the env
-    # recipes use does not read: an episode is bounded by the agent's turn cap
-    # times the per-turn cap, and a request past the engine's context comes
-    # back as a 400 (env/policy_400_truncated). Multi-turn envs train on the
-    # FULL transcript (one contiguous sample per episode by prefix extension),
-    # so the budget must hold every observation + admissible list + reply of
-    # the longest episode.
+    # the prompt filter's bound (--rollout-max-prompt-len = this - 1, the value
+    # miles derived from its --rollout-max-context-len until v0.2.0). No
+    # rollout cap: an episode is bounded by the agent's turn cap times the
+    # per-turn cap, and a request past the engine's context comes back as a 400
+    # (env/policy_400_truncated). miles' --max-seq-len, which replaced
+    # --rollout-max-context-len, is not passed: on the session-server path it
+    # truncates the collected samples. Multi-turn envs train on the FULL
+    # transcript (one contiguous sample per episode by prefix extension), so the
+    # budget must hold every observation + admissible list + reply of the
+    # longest episode.
     rollout_max_context_len: int = 32768
     # Dynamic-batch packing budget for train/logprob passes
     # (--max-tokens-per-gpu). 0 = follow rollout_max_context_len: one
@@ -568,7 +572,7 @@ def _pilot_dump(args: LaunchArgs) -> bool:
 
 
 def checkpoint_args(args: LaunchArgs, *, critic: bool = False, skip_eval_on_resume: bool = False) -> str:
-    """Checkpoints, resume and the preemption sentinel. ``critic``: a PPO run, whose
+    """Checkpoints, resume and the save trigger. ``critic``: a PPO run, whose
     critic saves to <save_dir>_critic. ``skip_eval_on_resume``: a resumed link skips
     the eval before training (the recipe evaluates on its interval only)."""
     if args.megatron_to_hf_mode == "bridge":
@@ -598,12 +602,12 @@ def checkpoint_args(args: LaunchArgs, *, critic: bool = False, skip_eval_on_resu
             ckpt_args += f"--critic-load {critic_dir} "
         if skip_eval_on_resume:
             ckpt_args += "--skip-eval-before-train "
-    if args.preempt_sentinel and save_interval > 0:
-        ckpt_args += f"--preempt-sentinel {args.preempt_sentinel} "
-    elif args.preempt_sentinel:
-        # the wrapper still raises it on a preemption or a lost env server and waits for the save
+    if args.save_trigger_sentinel and save_interval > 0:
+        ckpt_args += f"--save-trigger-sentinel {args.save_trigger_sentinel} "
+    elif args.save_trigger_sentinel:
+        # the entry still raises it on a preemption or a lost env server and waits for the save
         print(
-            "WARN: --preempt-sentinel dropped: save_interval 0 saves nothing, so a preemption or env-loss"
+            "WARN: --save-trigger-sentinel dropped: save_interval 0 saves nothing, so a preemption or env-loss"
             " signal cannot stop this run at a checkpoint (it ends with the allocation)",
             file=sys.stderr,
         )
@@ -622,7 +626,7 @@ def _rollout_args(args: BaseScriptArgs) -> str:
         f"--rollout-temperature {args.rollout_temperature} "
         "--rollout-top-p 1.0 "
         f"--rollout-max-response-len {args.rollout_max_response_len} "
-        f"--rollout-max-context-len {args.rollout_max_context_len} "
+        f"--rollout-max-prompt-len {args.rollout_max_context_len - 1} "
         f"--global-batch-size {args.global_batch_size} "
         "--balance-data "
         f"--seed {args.seed} "
@@ -876,6 +880,7 @@ def session_args(args: LaunchArgs, *, filter_path: str, generate_fn: str = STOCK
         f"--custom-generate-function-path {generate_fn} "
         "--custom-agent-function-path miles_agent.gym_bridge.run "
         "--custom-rm-path miles_agent.reward_routing.reward_func "
+        f"{ENV_METRICS_ARGS}"
         f"--dynamic-sampling-filter-path {filter_path} "
         "--use-session-server "
         # Bind address only: agents get the placed node's address (or
@@ -909,6 +914,17 @@ def session_args(args: LaunchArgs, *, filter_path: str, generate_fn: str = STOCK
 # task_score for webshop) are owned by the env alone; a recipe's shaping
 # terms live in its reward.py (REWARD_SHAPING_PATH below).
 REWARD_ARGS = "--reward-key train --eval-reward-key env "
+
+# The episodes' environment counters (sample.metadata["env_metrics"]) as rollout/env/* and eval/<ds>/env/*, logged
+# by miles' logging hooks next to its own metrics (miles_agent/env_metrics.py).
+ENV_METRICS_ARGS = (
+    "--custom-rollout-log-function-path miles_agent.env_metrics.log_rollout_data "
+    "--custom-eval-rollout-log-function-path miles_agent.env_metrics.log_eval_rollout_data "
+)
+
+# miles' Megatron init hook: every train actor rebinds TE's FA4 entry points to pass FA4 its own window spelling
+# (miles_agent/te_fa4_window.py).
+TE_FA4_WINDOW_ARGS = "--custom-megatron-init-path miles_agent.te_fa4_window.fix_te_fa4_window "
 
 def _disagg_args(gpus_per_node: int, nodes: int) -> str:
     """The disaggregated split over ``nodes`` ray nodes of ``gpus_per_node`` GPUs each: one train node, the rest
@@ -976,6 +992,9 @@ def misc_args(args: LaunchArgs) -> str:
         "--accumulate-allreduce-grads-in-fp32 "
         "--attention-softmax-in-fp32 "
         f"--attention-backend {args.megatron_attention_backend} "
+        # TE hands FA4 its causal window (-1, 0), which flash-attn-4 >= 4.0.0b30 reads as an empty local window:
+        # wrong attention, and a crash in the SM100 head_dim=256 backward (miles_agent/te_fa4_window.py).
+        f"{TE_FA4_WINDOW_ARGS}"
         # miles' rollout-side default is 8; on 4-GPU nodes the engine
         # addr allocator then treats engines on two nodes as one node group
         # and hands every engine the first node's IP (async_3n: engines on

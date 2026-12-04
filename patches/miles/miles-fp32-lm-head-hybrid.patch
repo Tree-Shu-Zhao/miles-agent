@@ -20,16 +20,16 @@ runs through the output layer before the logits do.
  3 files changed, 137 insertions(+), 19 deletions(-)
 
 diff --git a/miles/backends/megatron_utils/model.py b/miles/backends/megatron_utils/model.py
-index aaee8787e..6a60541e0 100644
+index 64e572f31..4ee9dbee0 100644
 --- a/miles/backends/megatron_utils/model.py
 +++ b/miles/backends/megatron_utils/model.py
-@@ -358,18 +358,19 @@ def forward_only(
+@@ -363,18 +363,19 @@ def forward_only(
  
-             set_tokens_per_adapter_slot(model, batch["adapter_token_counts"])
+         assert "adapter_token_counts" not in batch, "multi-LoRA forwards run through run_forward_backward_pass"
  
 -        output_tensor = model(
 -            input_ids=tokens,
--            position_ids=None,
+-            position_ids=batch.get("position_ids"),
 -            attention_mask=None,
 -            labels=None,
 -            packed_seq_params=packed_seq_params,
@@ -42,7 +42,7 @@ index aaee8787e..6a60541e0 100644
 +        with fp32_lm_head.hidden_states_out(model) if args.fp32_lm_head else nullcontext({}) as head_kwargs:
 +            output_tensor = model(
 +                input_ids=tokens,
-+                position_ids=None,
++                position_ids=batch.get("position_ids"),
 +                attention_mask=None,
 +                labels=None,
 +                packed_seq_params=packed_seq_params,
@@ -55,7 +55,7 @@ index aaee8787e..6a60541e0 100644
  
          callback_kwargs = dict(
              args=args,
-@@ -533,13 +534,13 @@ def run_forward_backward_pass(
+@@ -549,13 +550,13 @@ def run_forward_backward_pass(
  
              if (x := batch["multimodal_train_inputs"]) is not None:
                  forward_kwargs.update(x)
@@ -77,7 +77,7 @@ index aaee8787e..6a60541e0 100644
          for m, old_stage in zip(all_replay_managers, old_stages, strict=True):
              m.stage = old_stage
 diff --git a/miles/backends/training_utils/loss/hub/fp32_lm_head.py b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
-index 329087b23..5c293adeb 100644
+index d77d637b3..4804fbef1 100644
 --- a/miles/backends/training_utils/loss/hub/fp32_lm_head.py
 +++ b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
 @@ -12,8 +12,13 @@ Qwen3.5's 248,320-token vocabulary would be 69 GB, and their gradient as much ag
@@ -94,7 +94,7 @@ index 329087b23..5c293adeb 100644
  from contextlib import contextmanager
  
  import torch
-@@ -53,6 +58,46 @@ def take_output_weight() -> torch.Tensor:
+@@ -58,6 +63,46 @@ def take_output_weight() -> torch.Tensor:
      return weight
  
  
@@ -142,10 +142,10 @@ index 329087b23..5c293adeb 100644
  def _tf32_matmuls():
      previous = torch.backends.cuda.matmul.allow_tf32
 diff --git a/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
-index dbec9ba16..d0f86c698 100644
+index 43bc7bedc..447110d34 100644
 --- a/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 +++ b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
-@@ -104,3 +104,75 @@ def test_output_processor_returns_hidden_states_and_stashes_the_weight():
+@@ -110,3 +110,75 @@ def test_output_processor_returns_hidden_states_and_stashes_the_weight():
      assert fp32_lm_head.take_output_weight() is shared
      fp32_lm_head.output_processor(hidden_states=hidden, output_layer=_Layer(), output_weight=None, config=_Config())
      assert fp32_lm_head.take_output_weight() is _Layer.weight

@@ -43,11 +43,14 @@
 # named, never killed) -> data prep -> the venv probe -> pre-ray services -> the external ray head (a running one is
 # reused) -> the GPU wait (multi-node) -> pre-gym services -> the gym (GYM_UP) -> [MODE=r2s_pipeline:
 # scripts/r2s_pipeline.sh, then RUN_INNER_PASS] -> the teacher gate -> the driver (--num-nodes <ray nodes>
-# --num-gpus-per-node <gpus> ... --preempt-sentinel) -> RUN_INNER_PASS, or RUN_INNER_PREEMPT_STOP rc= durable= when
-# the sentinel was raised meanwhile (raised before the driver: "PREEMPT before launch", exit 0). The other ranks are
-# ray workers (RAY_WORKER_JOINED / RAY_WORKER_DONE, idle until $SYNC_DIR/ENDED) or the teacher node. TERM / USR1
-# raise the sentinel instead of killing the run. To stop a run: touch its sentinel (the driver saves first); remove
-# it, then rerun the same tag to resume from that save.
+# --num-gpus-per-node <gpus> ... --save-trigger-sentinel <sentinel>.save) -> RUN_INNER_PASS, or RUN_INNER_PREEMPT_STOP
+# rc= durable= when the sentinel was raised meanwhile (raised before the driver: "PREEMPT before launch", exit 0).
+# A raised sentinel makes this script touch <sentinel>.save, which miles checks at each train step: it saves that
+# step and removes the file. The script then writes <sentinel>.done ({"rollout_id": N} from the checkpoint tracker)
+# and stops the driver (rc 0); a driver that leaves before the save writes no .done. The other ranks are ray workers
+# (RAY_WORKER_JOINED / RAY_WORKER_DONE, idle until $SYNC_DIR/ENDED) or the teacher node. TERM / USR1 raise the
+# sentinel instead of killing the run. To stop a run: touch its sentinel (the driver saves first); remove it, then
+# rerun the same tag to resume from that save.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -254,11 +257,37 @@ elif [ "$TEACHER_RANK" -ge 0 ] || [ -n "${TEACHER_URL:-}" ]; then teacher_gate; 
 is_dry_run || port_warn_check 7100-7131
 MODE_ARGS=""
 if [ "$MODE" = "debug_rollout_only" ]; then MODE_ARGS="--mode debug_rollout_only"; fi
-PREEMPT_ARGS=""
+PREEMPT_ARGS="" SAVE_TRIGGER=""
 if [ -n "${PREEMPT_SENTINEL:-}" ]; then
-  PREEMPT_ARGS="--preempt-sentinel $PREEMPT_SENTINEL"
   if [ -e "$PREEMPT_SENTINEL" ]; then echo "PREEMPT before launch: not starting the driver"; exit 0; fi
+  # miles' --save-trigger-sentinel: present at a train step = save that step, then miles removes it
+  SAVE_TRIGGER=$PREEMPT_SENTINEL.save
+  PREEMPT_ARGS="--save-trigger-sentinel $SAVE_TRIGGER"
 fi
+# <sentinel>.done = {"rollout_id": N}, N = the step miles' tracker names (the resumed run continues after it),
+# written whole (a wrapper polls for the file)
+record_durable() {
+  local iter
+  iter=$(cat "$MILES_AGENT_RESULTS/$RUN_TAG/latest_checkpointed_iteration.txt" 2>/dev/null || true)
+  case "$iter" in
+    '' | *[!0-9]*) echo "WARN: the save trigger is gone but the tracker names no step ('$iter'): no .done"; return 0 ;;
+  esac
+  { printf '{"rollout_id": %s}\n' "$iter" > "$PREEMPT_SENTINEL.done.tmp" \
+      && mv -f "$PREEMPT_SENTINEL.done.tmp" "$PREEMPT_SENTINEL.done"; } || echo "WARN: could not write $PREEMPT_SENTINEL.done"
+}
+# The driver after its save: its ray job by submission id first (a reused head outlives this script and the job
+# would train on; ray TERMs it, KILLs it 3 s later), then the launcher process and its children
+stop_driver() {
+  no_proxy=127.0.0.1,localhost${no_proxy:+,$no_proxy} "$RAY_BIN" job stop --no-wait \
+    --address "${RAY_ADDRESS:-http://127.0.0.1:8265}" "$MILES_SCRIPT_RAY_SUBMISSION_ID" >/dev/null 2>&1 \
+    || echo "WARN: ray job stop $MILES_SCRIPT_RAY_SUBMISSION_ID failed (a head this script started dies with the cleanup)"
+  kill_tree "$1"
+}
+kill_tree() {  # <pid>: TERM it and its descendants, each one's children listed before it goes
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do kill_tree "$child"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
 cd "$REPO/recipes/$RECIPE" || fatal "no recipe dir $REPO/recipes/$RECIPE"
 # RUN_SCRIPT=eval_full.py swaps in the eval-only launcher (same flag surface); search_r1 has one.
 [ -f "${RUN_SCRIPT:-run.py}" ] || { echo "FATAL: recipes/$RECIPE has no ${RUN_SCRIPT:-run.py}"; exit 1; }
@@ -274,6 +303,10 @@ case "$(dry_run_depth)" in
       $DRIVER_DATA_ARGS $RECIPE_RUN_ARGS $PREEMPT_ARGS $TEACHER_URL_ARG ${EXTRA_ARGS:-}
     exit 0 ;;
 esac
+# miles' --ray-submission-id through its env binding (every driver is a U.dataclass_cli): stop_driver names the job.
+# A trigger an earlier driver left unconsumed only makes this one save its first step.
+SUBMISSION_TAG=$(printf %s "$RUN_TAG" | tr -c 'A-Za-z0-9_-' _)
+export MILES_SCRIPT_RAY_SUBMISSION_ID=${MILES_SCRIPT_RAY_SUBMISSION_ID:-miles-agent-$SUBMISSION_TAG-$(date +%s)-$$}
 # In the background: bash runs a trap only once its foreground child exits, and
 # preempt_term has to run while the driver does.
 "$PYTHON" "${RUN_SCRIPT:-run.py}" --topology "$TOPOLOGY" $MODE_ARGS \
@@ -288,9 +321,30 @@ esac
   $TEACHER_URL_ARG \
   ${EXTRA_ARGS:-} &
 RUN_PID=$!
-while kill -0 "$RUN_PID" 2>/dev/null; do sleep 5 & wait $! || true; done
+# The preemption watch: sentinel up -> raise the save trigger once; trigger gone (miles saved and removed it) ->
+# record the saved step in <sentinel>.done and stop the driver.
+TRIGGERED=0 STOPPED=0
+while kill -0 "$RUN_PID" 2>/dev/null; do
+  if [ -n "$SAVE_TRIGGER" ] && [ -e "$PREEMPT_SENTINEL" ]; then
+    if [ "$TRIGGERED" = 0 ]; then
+      if touch "$SAVE_TRIGGER"; then
+        TRIGGERED=1
+        echo "PREEMPT $(date '+%F %T'): the sentinel is up; miles saves at its next train step"
+      fi
+    elif [ ! -e "$SAVE_TRIGGER" ]; then
+      record_durable
+      echo "PREEMPT $(date '+%F %T'): the save is on disk ($(cat "$PREEMPT_SENTINEL.done" 2>/dev/null || echo none));" \
+        "stopping the driver"
+      STOPPED=1
+      stop_driver "$RUN_PID"
+      break
+    fi
+  fi
+  sleep 5 & wait $! || true
+done
 RUN_RC=0
 wait "$RUN_PID" || RUN_RC=$?
+[ "$STOPPED" = 0 ] || RUN_RC=0
 if [ -n "${PREEMPT_SENTINEL:-}" ] && [ -e "$PREEMPT_SENTINEL" ]; then
   echo "RUN_INNER_PREEMPT_STOP rc=$RUN_RC durable=$(cat "$PREEMPT_SENTINEL.done" 2>/dev/null || echo none)"
   exit "$RUN_RC"

@@ -518,6 +518,38 @@ def test_miles_eval_only_branch_and_checkpoint_layout():
     assert "latest_checkpointed_iteration.txt" in checkpoint and 'f"iter_{int(step):07d}"' in checkpoint
 
 
+def test_miles_save_trigger_and_job_naming_the_entry_stops_with():
+    """scripts/run_local.sh stops a run on its preempt sentinel through miles alone: it raises
+    --save-trigger-sentinel, waits until miles removes the file (both drivers remove it once the step's saves
+    returned, a forced save finalized first), reads the step from the tracker, then stops the ray job it named
+    through the drivers' env binding of ExecuteTrainConfig.ray_submission_id. Pin those lines."""
+    miles = REPO / "3rdparty" / "miles"
+    if not (miles / "train.py").is_file():
+        pytest.skip("3rdparty/miles not checked out")
+    for driver in ("train.py", "train_async.py"):
+        src = (miles / driver).read_text()
+        assert "os.remove(args.save_trigger_sentinel)" in src, driver
+        assert "args.save_trigger_sentinel is not None and os.path.exists(args.save_trigger_sentinel)" in src, driver
+    actor = (miles / "miles" / "backends" / "megatron_utils" / "actor.py").read_text()
+    assert "        if force_sync:\n            self._finalize_pending_async_save()\n" in actor
+    command_utils = miles / "miles" / "utils" / "external_utils"
+    assert "ray_submission_id: str | None = None" in (command_utils / "command_utils" / "base_backend.py").read_text()
+    assert "submission_id=config.ray_submission_id," in (
+        command_utils / "command_utils" / "ray_backend" / "backend.py"
+    ).read_text()
+    assert 'submission_args = f"--submission-id={shlex.quote(submission_id)} " if submission_id else ""' in (
+        command_utils / "ray_job.py"
+    ).read_text()
+    typer_utils = (miles / "miles" / "utils" / "typer_utils.py").read_text()
+    assert 'SCRIPT_ENV_VAR_PREFIX = "MILES_SCRIPT_"' in typer_utils
+    assert 'typer_kwargs["envvar"] = f"{env_var_prefix}{param.name.upper()}"' in typer_utils
+    # every driver the entry can start (RUN_SCRIPT) reads MILES_SCRIPT_* (the bare decorator: the default prefix)
+    drivers = [*REPO.glob("recipes/*/run.py"), *REPO.glob("recipes/*/opd.py"), *REPO.glob("recipes/*/eval_full.py")]
+    assert len(drivers) >= 9
+    for driver in drivers:
+        assert "\n@U.dataclass_cli\n" in driver.read_text(), driver
+
+
 def test_miles_startup_folds_the_family_template_kwargs():
     """tool_call_markup.tito_render_chat folds the TITO family's registered kwargs into the launch's
     --apply-chat-template-kwargs the way miles' argument resolution does (the family's values win), so a render
@@ -578,9 +610,11 @@ def test_miles_opd_helpers_exist():
 
 def test_opd_generate_fn_signature():
     """launcher.OPD_GENERATE_FN is a --custom-generate-function-path: miles awaits it with one GenerateFnInput (state,
-    sample, sampling_params, evaluation; args = state.args), takes a GenerateFnOutput(samples) back and registers its
-    add_arguments while parsing (arguments.py) - pin the shapes the hook builds on, and the hook's own surface where
-    miles imports."""
+    sample, sampling_params, evaluation; args = state.args), takes a GenerateFnOutput(samples) back, turns its
+    add_arguments into the hook's config class (custom_function.py, the legacy hook protocol that miles' own
+    agentic_tool_call.generate still uses) and merges that config into the args the rollout function sees
+    (rollout_executor.py; the parsed args lose the hook's flags) - pin the shapes the hook builds on, and the hook's
+    own surface where miles imports."""
     base_types = REPO / "3rdparty" / "miles" / "miles" / "rollout" / "base_types.py"
     if not base_types.is_file():
         pytest.skip("3rdparty/miles not checked out")
@@ -595,9 +629,13 @@ def test_opd_generate_fn_signature():
         "samples: Sample | list[Sample]",
     ):
         assert line in src, line
-    arguments = (REPO / "3rdparty" / "miles" / "miles" / "utils" / "arguments.py").read_text()
-    assert "args_partial.custom_generate_function_path," in arguments
-    assert 'if fn is not None and callable(getattr(fn, "add_arguments", None)):' in arguments
+    miles_src = REPO / "3rdparty" / "miles" / "miles"
+    custom_function = (miles_src / "utils" / "args" / "custom_function.py").read_text()
+    assert 'add_arguments = getattr(fn, "add_arguments", None)' in custom_function
+    assert "fn.config_class = _adapt_legacy_custom_config(add_arguments)" in custom_function
+    executor = (miles_src / "ray" / "rollout" / "rollout_executor.py").read_text()
+    nested = executor.split("def _compute_rollout_function_config(", 1)[1].split("\ndef ", 1)[0]
+    assert "args.custom_generate_function_path," in nested
     pytest.importorskip("miles.rollout.base_types", reason="miles not importable here")
     from miles_agent import launcher
     from miles_agent.opd import generate as hook

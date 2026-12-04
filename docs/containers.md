@@ -1,7 +1,7 @@
 # Containers
 
 The training side of this repo (miles, Megatron, sglang, ray) runs in the miles image: the tag `3rdparty/miles`
-pins, `radixark/miles:v0.1.2` today (`git -C 3rdparty/miles describe --tags` prints `v0.1.2-<n>-g...`: the pin
+pins, `radixark/miles:v0.2.0` today (`git -C 3rdparty/miles describe --tags` prints `v0.2.0-<n>-g...`: the pin
 plus the `n` patches of `patches/miles/`). The image carries miles' dependencies; the miles code it runs is YOUR
 checkout, mounted at `/root/miles` (`scripts/lib/common.sh`: `MILES_ROOT` is `/root/miles` whenever that dir
 exists), so the patches are in effect inside the container exactly as `scripts/check_patches.sh` left them in
@@ -14,7 +14,7 @@ path under the mounted checkout).
 docker run --rm -it --gpus all --ipc=host --shm-size=32g --ulimit memlock=-1 --ulimit stack=67108864 \
   --network=host \
   -v "$REPO:$REPO" -v "$REPO/3rdparty/miles:/root/miles" -w "$REPO" \
-  radixark/miles:v0.1.2
+  radixark/miles:v0.2.0
 ```
 
 - `--network=host`: ray (6379, 8265, 2000-2999), the gym servers (8100, 8200, 8300-8999), the session servers of

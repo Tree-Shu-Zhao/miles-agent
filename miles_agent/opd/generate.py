@@ -112,8 +112,9 @@ def _marker_id(tito_model: str, hf_checkpoint: str, chat_template_kwargs: str, t
 
 
 def _add_arguments(parser) -> None:
-    """miles registers a generate function's flags through this attribute (arguments.py): the
-    wrapped function's, then the teacher scoring knobs at the campaign's values."""
+    """miles turns this attribute into the hook's config class (custom_function.py, the legacy hook
+    protocol) and hands its values to the rollout through args: the wrapped function's flags, then
+    the teacher scoring knobs at the campaign's values."""
     inner = getattr(agentic_tool_call.generate, "add_arguments", None)
     if callable(inner):
         inner(parser)

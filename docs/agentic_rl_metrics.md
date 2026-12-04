@@ -179,7 +179,7 @@ A must-read for every async topology: this is where agentic asynchronous trainin
 
 ---
 
-## Tier 2 — environment and infrastructure (agentic-specific; env/* needs the env-metrics patch)
+## Tier 2 — environment and infrastructure (agentic-specific; env/* from miles_agent/env_metrics.py, miles' log hooks)
 
 Aggregation semantics first: every `env/*` is a **whole-batch mean, a missing value counted as 0**.
 `run_transport_failed` / `policy_400_truncated` are 0/1 -> read them as rates; `tool_errors_*` are per-episode

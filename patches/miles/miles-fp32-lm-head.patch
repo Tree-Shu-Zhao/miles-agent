@@ -18,19 +18,20 @@ The entropy, when asked, is observed only (--entropy-coef 0). Megatron with
 TP 1 and CP 1.
 ---
  miles/backends/megatron_utils/model.py        |   6 +
- .../training_utils/loss/hub/fp32_lm_head.py   | 153 ++++++++++++++++++
- .../loss/hub/logit_processors.py              |  57 +++++++
- miles/utils/arguments.py                      |  16 ++
- .../training_utils/loss/test_fp32_lm_head.py  | 106 ++++++++++++
- 5 files changed, 338 insertions(+)
+ .../training_utils/loss/hub/fp32_lm_head.py   | 158 ++++++++++++++++++
+ .../loss/hub/logit_processors.py              |  59 +++++++
+ miles/utils/args/configs/train.py             |  12 ++
+ miles/utils/arguments.py                      |   4 +
+ .../training_utils/loss/test_fp32_lm_head.py  | 112 +++++++++++++
+ 6 files changed, 351 insertions(+)
  create mode 100644 miles/backends/training_utils/loss/hub/fp32_lm_head.py
  create mode 100644 tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 
 diff --git a/miles/backends/megatron_utils/model.py b/miles/backends/megatron_utils/model.py
-index ae613d244..aaee8787e 100644
+index 17e6cdb0a..64e572f31 100644
 --- a/miles/backends/megatron_utils/model.py
 +++ b/miles/backends/megatron_utils/model.py
-@@ -30,6 +30,7 @@ from miles.backends.megatron_utils.local_weight_checksum import dump_local_weigh
+@@ -29,6 +29,7 @@ from miles.backends.megatron_utils.lora.native import wrap_model_provider_with_l
  from miles.backends.megatron_utils.optimizer_state_reset import reset_optimizer_states
  from miles.backends.training_utils.data.rollout import DataIterator, get_batch
  from miles.backends.training_utils.data.sampling_mask import get_rollout_sampling_masks
@@ -38,7 +39,7 @@ index ae613d244..aaee8787e 100644
  from miles.backends.training_utils.loss.objective import loss_function
  from miles.backends.training_utils.metrics.checks import check_grad_norm, check_kl
  from miles.backends.training_utils.metrics.log_utils import (
-@@ -366,6 +367,7 @@ def forward_only(
+@@ -371,6 +372,7 @@ def forward_only(
              loss_mask=batch["input_loss_masks"],
              **(filter_keys(batch, ["witness_ids"]) if args.enable_witness else {}),
              **(batch["multimodal_train_inputs"] if batch["multimodal_train_inputs"] is not None else {}),
@@ -46,7 +47,7 @@ index ae613d244..aaee8787e 100644
              fp32_output=fp32_output,
          )
  
-@@ -506,6 +508,7 @@ def run_forward_backward_pass(
+@@ -522,6 +524,7 @@ def run_forward_backward_pass(
  
          if return_schedule_plan:
              assert not args.enable_mtp_training, "MTP training should not be enabled when using combined 1f1b"
@@ -54,7 +55,7 @@ index ae613d244..aaee8787e 100644
              assert not args.enable_witness, "Witness is not supported with combined 1f1b (build_schedule_plan)"
              output_tensor = model.build_schedule_plan(
                  input_ids=batch["tokens"],
-@@ -530,6 +533,9 @@ def run_forward_backward_pass(
+@@ -546,6 +549,9 @@ def run_forward_backward_pass(
  
              if (x := batch["multimodal_train_inputs"]) is not None:
                  forward_kwargs.update(x)
@@ -66,10 +67,10 @@ index ae613d244..aaee8787e 100644
                  **forward_kwargs, fp32_output=args.loss_type not in ("policy_loss", "sft_loss", "score_centering")
 diff --git a/miles/backends/training_utils/loss/hub/fp32_lm_head.py b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
 new file mode 100644
-index 000000000..329087b23
+index 000000000..d77d637b3
 --- /dev/null
 +++ b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,158 @@
 +"""Trainer-side FP32 LM head (``--fp32-lm-head``).
 +
 +``--sglang-enable-fp32-lm-head`` makes the engines sample from fp32 logits, while Megatron's output layer rounds the
@@ -97,8 +98,13 @@ index 000000000..329087b23
 +    """What --fp32-lm-head needs (miles_validate_args). The sampling-support check reads the flags themselves:
 +    ``use_sampling_support_replay`` is derived from them later in miles_validate_args."""
 +    assert args.train_backend == "megatron", "--fp32-lm-head is implemented for the Megatron backend"
-+    assert getattr(args, "tensor_model_parallel_size", 1) == 1, "--fp32-lm-head needs TP 1"
-+    assert getattr(args, "context_parallel_size", 1) == 1, "--fp32-lm-head needs CP 1"
++    assert args.tensor_model_parallel_size == 1, "--fp32-lm-head needs TP 1"
++    assert args.context_parallel_size == 1, "--fp32-lm-head needs CP 1"
++    assert args.log_probs_backend == "torch", "--fp32-lm-head computes the log-probs itself: --log-probs-backend torch"
++    # the hook replaces the output layer of every model the forward runs, a critic's value head included
++    assert not args.use_critic, "--fp32-lm-head does not support a critic"
++    # score centering reads whole-vocabulary logit rows (ResponseLayout.map_logit_rows), which the hook never builds
++    assert args.loss_type != "score_centering", "--fp32-lm-head does not support --loss-type score_centering"
 +    assert not args.true_on_policy_mode, "--fp32-lm-head and --true-on-policy-mode both own the log-probs"
 +    assert (
 +        args.rollout_top_p >= 1.0 and args.rollout_top_k <= 0
@@ -224,22 +230,24 @@ index 000000000..329087b23
 +    )
 +    return log_probs, (entropy if with_entropy else None)
 diff --git a/miles/backends/training_utils/loss/hub/logit_processors.py b/miles/backends/training_utils/loss/hub/logit_processors.py
-index 100ff22a2..8d99ab50a 100644
+index 18dfa2933..fb1822a84 100644
 --- a/miles/backends/training_utils/loss/hub/logit_processors.py
 +++ b/miles/backends/training_utils/loss/hub/logit_processors.py
-@@ -8,6 +8,7 @@ from miles.backends.training_utils.data.context_parallel import (
-     get_logits_and_tokens_offset_with_cp,
+@@ -14,6 +14,7 @@ from miles.backends.training_utils.data.sampling_mask import (
+     get_rollout_sampling_masks,
+     rollout_topk_candidate_ids,
  )
- from miles.backends.training_utils.data.sampling_mask import build_local_sampling_mask
 +from miles.backends.training_utils.loss.hub import fp32_lm_head
- from miles.backends.training_utils.loss.hub.math_utils import calculate_log_probs_and_entropy
- from miles.backends.training_utils.loss.hub.score_centering import selected_log_probs_and_entropy
- from miles.backends.training_utils.parallel import get_parallel_state
-@@ -240,6 +241,17 @@ def get_log_probs_and_entropy(
+ from miles.backends.training_utils.loss.hub.math_utils import (
+     calculate_log_probs_and_entropy,
+     true_on_policy_full_log_probs,
+@@ -204,6 +205,19 @@ def get_log_probs_and_entropy(
                      f"sampling-mask length {len(sampling_mask)} != response length "
                      f"{response_length} for sample {sample_index}"
                  )
 +    if args.fp32_lm_head:
++        # `logits` holds the final hidden states (fp32_lm_head.hidden_states_out); CP 1, so nothing to redistribute
++        assert rollout_sampling_mask is None, "--fp32-lm-head does not take a sampling mask"
 +        return _fp32_head_log_probs_and_entropy(
 +            logits,
 +            args=args,
@@ -250,10 +258,10 @@ index 100ff22a2..8d99ab50a 100644
 +            with_entropy=with_entropy,
 +            entropy_requires_grad=entropy_requires_grad,
 +        )
-     parallel_state = get_parallel_state()
-     log_probs_list = []
-     entropy_list = []
-@@ -314,6 +326,51 @@ def get_log_probs_and_entropy(
+     if args.log_probs_backend == "fused":
+         assert rollout_sampling_mask is None, "--log-probs-backend fused does not take a sampling mask"
+         res = _fused_log_probs_and_entropy(
+@@ -461,6 +475,51 @@ def _fused_log_probs_and_entropy(
      return res
  
  
@@ -269,7 +277,7 @@ index 100ff22a2..8d99ab50a 100644
 +    entropy_requires_grad: bool,
 +) -> dict[str, list[torch.Tensor]]:
 +    """``get_log_probs_and_entropy`` under --fp32-lm-head: the model returned its final hidden states ``[1, T, h]``
-+    in place of the logits (fp32_lm_head.output_processor); each response's log-probs come from fp32 logits computed
++    in place of the logits (fp32_lm_head.hidden_states_out); each response's log-probs come from fp32 logits computed
 +    a --log-probs-chunk-size chunk at a time (fp32_lm_head)."""
 +    if with_entropy and entropy_requires_grad:
 +        raise NotImplementedError("--fp32-lm-head computes the entropy detached: --entropy-coef must be 0")
@@ -305,38 +313,42 @@ index 100ff22a2..8d99ab50a 100644
  def get_values(
      logits: torch.Tensor,
      *,
+diff --git a/miles/utils/args/configs/train.py b/miles/utils/args/configs/train.py
+index e78a85f50..969dad994 100644
+--- a/miles/utils/args/configs/train.py
++++ b/miles/utils/args/configs/train.py
+@@ -170,6 +170,18 @@ class TrainConfig(BaseConfig):
+         ),
+     ] = "torch"
+     log_probs_chunk_size: A[int, Arg(help="Chunk size to compute log probs to save memory")] = -1
++    fp32_lm_head: A[
++        bool,
++        Arg(
++            help=(
++                "Score the policy with fp32 logits (bf16 hidden states x bf16 output weight, fp32 accumulation "
++                "and output), as --sglang-enable-fp32-lm-head samples: the model returns its final hidden "
++                "states and the log-probs are computed --log-probs-chunk-size tokens at a time, the backward "
++                "recomputing each chunk, so no full fp32 logits exist. Megatron, TP 1, CP 1, no critic, "
++                "--log-probs-backend torch; entropy only observed (--entropy-coef 0)."
++            ),
++        ),
++    ] = False
+     indep_dp: A[
+         bool,
+         Arg(
 diff --git a/miles/utils/arguments.py b/miles/utils/arguments.py
-index 4b2430957..68d17de92 100644
+index 3618a9dd5..68f988353 100644
 --- a/miles/utils/arguments.py
 +++ b/miles/utils/arguments.py
-@@ -17,6 +17,7 @@ from miles.backends.megatron_utils.megatron_config import (
- )
- from miles.backends.sglang_utils.arguments import add_sglang_arguments, collect_eval_sglang_overrides
- from miles.backends.sglang_utils.arguments import validate_args as sglang_validate_args
+@@ -24,6 +24,7 @@ from miles.backends.sglang_utils.sglang_config import SglangConfig
+ from miles.backends.sglang_utils.sglang_scaling_config import SglangScalingConfig
+ from miles.backends.torchtitan_utils.args_namespace import TorchtitanArgsNamespace
+ from miles.backends.training_utils.data.token_space_media_process import RolloutEngineProcessorArgs
 +from miles.backends.training_utils.loss.hub.fp32_lm_head import validate_fp32_lm_head_args
- from miles.dashboard.args import add_dashboard_arguments, validate_dashboard_args
- from miles.ray.specs.train import compute_trainer_ids, external_trainer_controller_addrs
+ from miles.dashboard.args import validate_dashboard_args
+ from miles.ray.specs.train import external_trainer_controller_addrs
  from miles.rollout.checkpoint_eval import is_checkpoint_eval_fn
-@@ -569,6 +570,18 @@ def get_miles_extra_args_provider(add_custom_arguments=None):
-             parser.add_argument(
-                 "--log-probs-chunk-size", type=int, default=-1, help="Chunk size to compute log probs to save memory"
-             )
-+            parser.add_argument(
-+                "--fp32-lm-head",
-+                action="store_true",
-+                default=False,
-+                help=(
-+                    "Score the policy with fp32 logits (bf16 hidden states x bf16 output weight, fp32 accumulation "
-+                    "and output), as --sglang-enable-fp32-lm-head samples: the model returns its final hidden "
-+                    "states and the log-probs are computed --log-probs-chunk-size tokens at a time, the backward "
-+                    "recomputing each chunk, so no full fp32 logits exist. Megatron, TP 1, CP 1; entropy only "
-+                    "observed (--entropy-coef 0)."
-+                ),
-+            )
-             parser.add_argument(
-                 "--indep-dp",
-                 action="store_true",
-@@ -3274,6 +3287,9 @@ def miles_validate_args(args):
+@@ -1154,6 +1155,9 @@ def miles_validate_args(args):
      if args.recompute_logprobs_via_prefill:
          assert args.true_on_policy_mode, "--recompute-logprobs-via-prefill requires --true-on-policy-mode"
  
@@ -348,10 +360,10 @@ index 4b2430957..68d17de92 100644
              f"--use-session-server={args.use_session_server!r} is not a known session server "
 diff --git a/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 new file mode 100644
-index 000000000..dbec9ba16
+index 000000000..43bc7bedc
 --- /dev/null
 +++ b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +"""--fp32-lm-head: the chunked log-probs, entropy and gradients equal plain fp32 autograd on the full logits."""
 +
 +from types import SimpleNamespace
@@ -422,6 +434,9 @@ index 000000000..dbec9ba16
 +        rollout_top_p=1.0,
 +        rollout_top_k=-1,
 +        entropy_coef=0.0,
++        log_probs_backend="torch",
++        use_critic=False,
++        loss_type="policy_loss",
 +    )
 +    return SimpleNamespace(**(values | overrides))
 +
@@ -435,6 +450,9 @@ index 000000000..dbec9ba16
 +        dict(true_on_policy_mode=True),
 +        dict(entropy_coef=0.01),
 +        dict(train_backend="fsdp"),
++        dict(log_probs_backend="fused"),
++        dict(use_critic=True),
++        dict(loss_type="score_centering"),
 +    ):
 +        with pytest.raises(AssertionError):
 +            fp32_lm_head.validate_fp32_lm_head_args(_args(**bad))

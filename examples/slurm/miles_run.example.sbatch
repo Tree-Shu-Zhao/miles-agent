@@ -62,7 +62,7 @@ srun --ntasks-per-node=1 --kill-on-bad-exit=1 \
   bash -c 'export NODE_RANK=$SLURM_PROCID; exec bash "$REPO/scripts/run_local.sh"' &
 # the same step inside the miles image under a container plugin (the mounts the entry expects; docs/containers.md):
 #   srun --ntasks-per-node=1 --kill-on-bad-exit=1 \
-#     --container-image=<the image 3rdparty/miles pins, e.g. radixark/miles:v0.1.2> \
+#     --container-image=<the image 3rdparty/miles pins, e.g. radixark/miles:v0.2.0> \
 #     --container-mounts="$REPO:$REPO,$REPO/3rdparty/miles:/root/miles,$PROJECT_DIR:$PROJECT_DIR" \
 #     bash -c 'export NODE_RANK=$SLURM_PROCID; exec bash "$REPO/scripts/run_local.sh"' &
 STEP_PID=$!

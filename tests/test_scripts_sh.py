@@ -165,7 +165,10 @@ STRIP_PREFIXES = ("MILES_AGENT_", "MILES_", "SLURM" "_", "TEACHER_", "FAKE_", "P
 #                     .../export_goals.py: writes the --output rows + <output>.meta.json (goals, goals_digest =
 #                     state["goals_digest"], engine_url = --engine-url);
 #                     any other *.py (run.py, eval_*.py, opd.py: the driver): touches state["run_touch"], writes
-#                     each path: text of state["run_write"], exits state["run_rc"]; anything else exits 0
+#                     each path: text of state["run_write"], exits state["run_rc"]; with state["run_trigger_saves"]
+#                     it first plays miles' --save-trigger-sentinel: waits up to 30 s for that file, writes the
+#                     value (null: nothing) to <--save-dir>/latest_checkpointed_iteration.txt, removes the file and
+#                     trains on until TERM (writes driver.term into the log dir, exit 143); anything else exits 0
 #   getent hosts      192.0.2.10 <name>
 #   hostname          state["hostname"] (default fakehost); -I prints state["hostname_I"] or exits 1 silently
 #   sleep             sleeps min(<requested>, state["sleep_cap_s"]) seconds (default 0)
@@ -202,7 +205,8 @@ state_path = Path(os.environ.get("SCRIPT_TEST_STATE") or (log_dir / "state.json"
 ENV_KEYS = ("CUDA_VISIBLE_DEVICES", "MILES_EXPECT_GPUS", "MILES_GCS", "NEMO_GYM_URL", "PYTHONPATH", "MASTER_ADDR",
             "MILES_SCRIPT_EXTERNAL_RAY", "NEMO_GYM_EXTRA_ROOTS", "RAY_TMPDIR", "UV_OFFLINE", "JAVA_HOME",
             "ALFWORLD_DATA", "RETRIEVER_URL", "WEBSHOP_HOME", "RUN_DATA_DIR", "SYNC_DIR", "PREEMPT_SENTINEL",
-            "WANDB_API_KEY", "WANDB_ENABLE", "MILES_PROBE_URL", "RAY_ENABLE_UV_RUN_RUNTIME_ENV", "HOME", "HARBOR_PACK_ROOT")
+            "WANDB_API_KEY", "WANDB_ENABLE", "MILES_PROBE_URL", "RAY_ENABLE_UV_RUN_RUNTIME_ENV", "HOME", "HARBOR_PACK_ROOT",
+            "MILES_SCRIPT_RAY_SUBMISSION_ID")
 
 
 def load_state():
@@ -511,6 +515,24 @@ if name in ("python3", "python"):
         for path, text in (state.get("run_write") or {}).items():
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
+        if "run_trigger_saves" in state:  # miles' --save-trigger-sentinel: a save, then the file removed
+            trigger = Path(argv[argv.index("--save-trigger-sentinel") + 1])
+            deadline = time.monotonic() + 30
+            while not trigger.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if trigger.exists():
+                if state["run_trigger_saves"] is not None:
+                    save_dir = Path(argv[argv.index("--save-dir") + 1])
+                    save_dir.mkdir(parents=True, exist_ok=True)
+                    (save_dir / "latest_checkpointed_iteration.txt").write_text(str(state["run_trigger_saves"]))
+
+                def stopped(*_):
+                    (log_dir / "driver.term").write_text("TERM")
+                    sys.exit(143)
+
+                signal.signal(signal.SIGTERM, stopped)  # armed before the entry can see the trigger gone
+                trigger.unlink()
+                time.sleep(30)  # trains on until stopped
         sys.exit(int(state.get("run_rc", 0)))
     sys.exit(0)
 sys.exit(0)
@@ -1838,7 +1860,7 @@ def _driver_argv(roots, tag="T", gpus="2", nodes="1", extra=()):
             "--base-dir", f"{m}/torch_dist_v5", "--model-name", "Qwen3.5-4B", "--hf-checkpoint", f"{m}/Qwen3.5-4B",
             "--ref-load", f"{m}/torch_dist_v5/Qwen3.5-4B_torch_dist", "--save-dir", f"{r}/{tag}/",
             "--prompt-data", f"{d}/runs/{tag}/alfworld_train.jsonl", "--eval-data", f"{d}/runs/{tag}/alfworld_eval274.jsonl",
-            "--preempt-sentinel", f"{r}/{tag}/stop", *extra]
+            "--save-trigger-sentinel", f"{r}/{tag}/stop.save", *extra]
 
 
 def _driver_calls(env):
@@ -1942,7 +1964,7 @@ def test_run_local_dry_run_prints_the_argv_per_recipe(tmp_path):
                                    "--num-gpus-per-node", "2", "--base-dir", f"{m}/torch_dist_v5", "--model-name",
                                    "Qwen3.5-4B", "--hf-checkpoint", hf, "--ref-load", f"{m}/torch_dist_v5/Qwen3.5-4B_torch_dist",
                                    "--save-dir", f"{r}/T/", "--prompt-data", "/p.jsonl", "--run-tag", "T", "--nemo-gym-url",
-                                   "http://192.0.2.7:8200", "--preempt-sentinel", f"{r}/T/stop"]
+                                   "http://192.0.2.7:8200", "--save-trigger-sentinel", f"{r}/T/stop.save"]
     # fully_async on 2 nodes: the split reaches the driver (1 training node, the rest rollout)
     rc, out = _entry(tmp_path, "--dry-run", "--recipe", "tmax", "--run-tag", "T",
                      env=_env(tmp_path, TOPOLOGY="fully_async", NNODES="2", **{**roots, "NEMO_GYM_URL": "http://192.0.2.7:8200",
@@ -1988,7 +2010,7 @@ def test_run_local_under_the_old_wrapper_names_resolves_to_todays_paths(tmp_path
     today_body = ["--base-dir", "/p/models/torch_dist_v5", "--model-name", "Qwen3.5-4B", "--hf-checkpoint",
                   "/p/models/Qwen3.5-4B", "--ref-load", "/p/models/torch_dist_v5/Qwen3.5-4B_torch_dist", "--save-dir",
                   "/p/results/T/"]
-    today_tail = ["--preempt-sentinel", "/p/runs/sync_123_0/preempt", "--num-rollout", "2"]
+    today_tail = ["--save-trigger-sentinel", "/p/runs/sync_123_0/preempt.save", "--num-rollout", "2"]
     new_flags = ["--num-nodes", "1", "--num-gpus-per-node", "4"]
 
     def gym_argv(server, agent, *overrides):  # today's gym line under /opt (the config under the mounted repo)
@@ -2118,19 +2140,38 @@ def test_run_local_stops_on_a_raised_sentinel(tmp_path):
     assert "GYM_UP agent=http://127.0.0.1:8200" in out and "PREEMPT before launch: not starting the driver" in out
     assert "RUN_INNER_PASS" not in out and _driver_calls(env) == [] and _pid_gone(tmp_path / "gym.pid")
     sentinel.unlink()
-    # raised while the driver runs: the driver saves, writes <sentinel>.done and exits 0 -> RUN_INNER_PREEMPT_STOP
-    _fakes(tmp_path, state=_run_state(run_touch=str(sentinel), run_write={f"{sentinel}.done": '{"rollout_id":1}'}))
+    # raised while the driver runs: the entry raises miles' save trigger; miles saves and removes it; the entry writes
+    # <sentinel>.done from the tracker, stops the ray job by its submission id and the driver -> rc 0
+    tracker = sentinel.parent / "latest_checkpointed_iteration.txt"
+    _fakes(tmp_path, state=_run_state(run_touch=str(sentinel), run_trigger_saves=7))
     env = _env(tmp_path, **roots)
     rc, out = _entry(tmp_path, "--recipe", "alfworld", "--run-tag", "T", env=env)
     assert rc == 0, out
-    assert out.rstrip().splitlines()[-1] == 'RUN_INNER_PREEMPT_STOP rc=0 durable={"rollout_id":1}'
-    assert "RUN_INNER_PASS" not in out and "FATAL" not in out
+    assert out.rstrip().splitlines()[-1] == 'RUN_INNER_PREEMPT_STOP rc=0 durable={"rollout_id": 7}'
+    assert "the sentinel is up; miles saves at its next train step" in out
+    assert "RUN_INNER_PASS" not in out and "FATAL" not in out and "WARN" not in out
+    assert Path(f"{sentinel}.done").read_text() == '{"rollout_id": 7}\n' and not Path(f"{sentinel}.save").exists()
     (run,) = _driver_calls(env)
-    assert run["argv"][-2:] == ["--preempt-sentinel", str(sentinel)]
-    assert _pid_gone(tmp_path / "gym.pid") and [c["argv"] for c in _calls(env, "ray")][-1] == ["stop", "--force"]
-    # raised, but the driver died before its save: the marker says `none` and the rc is kept
+    assert run["argv"][-2:] == ["--save-trigger-sentinel", f"{sentinel}.save"]
+    job = run["env"]["MILES_SCRIPT_RAY_SUBMISSION_ID"]
+    assert re.fullmatch(r"miles-agent-T-\d+-\d+", job)
+    assert (tmp_path / "driver.term").read_text() == "TERM"  # stopped by the entry, not ended on its own
+    ray = [c["argv"] for c in _calls(env, "ray")]
+    assert ray[-2:] == [["job", "stop", "--no-wait", "--address", "http://127.0.0.1:8265", job], ["stop", "--force"]]
+    assert _pid_gone(tmp_path / "gym.pid")
+    # the trigger consumed but no tracker to read: a WARN, no .done, still a stop
     sentinel.unlink()
     Path(f"{sentinel}.done").unlink()
+    tracker.unlink()
+    (tmp_path / "driver.term").unlink()
+    _fakes(tmp_path, state=_run_state(run_touch=str(sentinel), run_trigger_saves=None))
+    env = _env(tmp_path, **roots)
+    rc, out = _entry(tmp_path, "--recipe", "alfworld", "--run-tag", "T", env=env)
+    assert rc == 0 and out.rstrip().splitlines()[-1] == "RUN_INNER_PREEMPT_STOP rc=0 durable=none"
+    assert "WARN: the save trigger is gone but the tracker names no step ('')" in out
+    assert not Path(f"{sentinel}.done").exists() and (tmp_path / "driver.term").exists()
+    # raised, but the driver died before its save: the marker says `none` and the rc is kept
+    sentinel.unlink()
     _fakes(tmp_path, state=_run_state(run_touch=str(sentinel), run_rc=3))
     env = _env(tmp_path, **roots)
     rc, out = _entry(tmp_path, "--recipe", "alfworld", "--run-tag", "T", env=env)
@@ -3947,7 +3988,11 @@ def test_public_harbor_files_name_the_harness_not_a_pack_list():
 CHECK_PATCHES = "scripts/check_patches.sh"
 PATCHES_DIR = REPO / "patches" / "miles"
 PATCH_SUBJECT = re.compile(r"^Subject: \[PATCH[^\]]*\] (.*)$", re.M)
-BASE_SUBJECTS = ["release: freeze dependency lockfile for release/v0.1.2", "release: bump miles version to 0.1.2 (#3922)"]
+BASE_SUBJECTS = [
+    "fix(lora): leave kv_b_proj frozen in GLM-5 default LoRA targets (#4786)",
+    "release: pin sglang-miles to fd017154ad for release/v0.2.0",
+]  # the newest two subjects of the pinned base, v0.2.0
+N_PATCHES = 5  # patches/miles/miles-*.patch since the v0.2.0 bump
 GIT_LOG_ARGV = ["log", "--format=%s", "-20"]
 
 
@@ -3986,36 +4031,36 @@ def _git_calls(env):
 
 def test_check_patches_passes_on_applied_subjects_and_names_the_missing_one(tmp_path):
     """The uploader's gate as a script: `git -C <miles> log --format=%s -20` must carry every patch's Subject (the
-    first line of a folded one); a fake git answering 8 of 9 -> FATAL naming the 9th with the --apply advice and no
-    marker, all 9 -> `PATCHES_OK applied=9/9 ...` last and git only read; --apply am's the missing entries only, in
+    first line of a folded one); a fake git answering all but the last -> FATAL naming the last with the --apply advice and
+    no marker, all of them -> `PATCHES_OK applied=N/N ...` last and git only read; --apply am's the missing entries only, in
     series order, re-reads the log and prints the marker, and stops at the first failing am with the `git am --abort`
     advice printed, never run; --apply --dry-run prints `DRY_RUN git_log:` and one `DRY_RUN git_am:` per missing entry
     in series order (none applied, no marker, exit 0); a dir without .git is a FATAL before any git call (a WARN under
     --dry-run, where every entry then counts as missing)."""
     series = _series()
     subjects = _patch_subjects()
-    assert sorted(subjects) == sorted(series) and len(series) == 9
+    assert sorted(subjects) == sorted(series) and len(series) == N_PATCHES
     last = series[-1]
     miles = _fake_checkout(tmp_path)
     env = _env(tmp_path, bare_path=True, MILES_SRC=str(miles))
     eight = _git_log(subjects, series[:-1])
-    # 8 of 9: the FATAL names the 9th, the log was read once, nothing applied
+    # all but the last: the FATAL names the last, the log was read once, nothing applied
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": eight})
     rc, out = _run_script(CHECK_PATCHES, env=env)
     assert rc == 1, out
     assert (f"FATAL: 3rdparty/miles lacks patch {last} ({subjects[last]}); apply with scripts/check_patches.sh --apply "
             "(patches/miles/README.md)") in out
-    assert f"check_patches: missing {last}" in out and f"carries 8/9 of the patches in {PATCHES_DIR}" in out
+    assert f"check_patches: missing {last}" in out and f"carries {N_PATCHES - 1}/{N_PATCHES} of the patches in {PATCHES_DIR}" in out
     assert "PATCHES_OK" not in out and out.rstrip().splitlines()[-1].startswith("FATAL:")
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV]]
-    # all 9: the marker last, git only read
+    # all of them: the marker last, git only read
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": _git_log(subjects, series)})
     rc, out = _run_script(CHECK_PATCHES, env=env)
     assert rc == 0, out
-    assert out.rstrip().splitlines()[-1] == "PATCHES_OK applied=9/9 newly_applied=0"
+    assert out.rstrip().splitlines()[-1] == f"PATCHES_OK applied={N_PATCHES}/{N_PATCHES} newly_applied=0"
     assert "FATAL" not in out and "WARN" not in out and "missing" not in out
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV]]
-    # --apply --dry-run with 8 of 9: the log argv, one am argv (the 9th), a WARN, no marker, nothing applied
+    # --apply --dry-run with all but the last: the log argv, one am argv (the last), a WARN, no marker, nothing applied
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": eight})
     rc, out = _run_script(CHECK_PATCHES, "--apply", "--dry-run", env=env)
     assert rc == 0, out
@@ -4023,22 +4068,22 @@ def test_check_patches_passes_on_applied_subjects_and_names_the_missing_one(tmp_
     assert [line for line in out.splitlines() if line.startswith("DRY_RUN git_am:")] == [
         f"DRY_RUN git_am: git -C {miles} am {PATCHES_DIR / last}"]
     assert f"WARN: 3rdparty/miles lacks patch {last} ({subjects[last]})" in out
-    assert "PATCHES_OK" not in out and "FATAL" not in out and "check_patches: dry run - 8/9 applied, nothing changed" in out
+    assert "PATCHES_OK" not in out and "FATAL" not in out and f"check_patches: dry run - {N_PATCHES - 1}/{N_PATCHES} applied, nothing changed" in out
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV]]
-    # ... and with none of them: nine am lines, in series order
+    # ... and with none of them: one am line per patch, in series order
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": list(BASE_SUBJECTS)})
     rc, out = _run_script(CHECK_PATCHES, "--apply", "--dry-run", env=env)
     assert rc == 0, out
-    assert [_dry(out, "git_am", i) for i in range(9)] == [["git", "-C", str(miles), "am", str(PATCHES_DIR / n)] for n in series]
-    assert len([line for line in out.splitlines() if line.startswith("DRY_RUN git_am:")]) == 9
+    assert [_dry(out, "git_am", i) for i in range(N_PATCHES)] == [["git", "-C", str(miles), "am", str(PATCHES_DIR / n)] for n in series]
+    assert len([line for line in out.splitlines() if line.startswith("DRY_RUN git_am:")]) == N_PATCHES
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV]]
-    # --apply for real with 8 of 9: exactly the 9th is am'ed (the fake then lists its subject), the log is re-read
+    # --apply for real with all but the last: exactly the last is am'ed (the fake then lists its subject), the log is re-read
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": eight})
     rc, out = _run_script(CHECK_PATCHES, "--apply", env=env)
     assert rc == 0, out
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV], ["-C", str(miles), "am", str(PATCHES_DIR / last)],
                                ["-C", str(miles), *GIT_LOG_ARGV]]
-    assert f"check_patches: git am {last}" in out and out.rstrip().splitlines()[-1] == "PATCHES_OK applied=9/9 newly_applied=1"
+    assert f"check_patches: git am {last}" in out and out.rstrip().splitlines()[-1] == f"PATCHES_OK applied={N_PATCHES}/{N_PATCHES} newly_applied=1"
     # --apply from the base with the third entry failing: two applied before it, none after, the abort advice printed
     third = series[2]
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": list(BASE_SUBJECTS), "git_am_fail": third})
@@ -4050,7 +4095,7 @@ def test_check_patches_passes_on_applied_subjects_and_names_the_missing_one(tmp_
     # --apply when everything is applied: no am at all (idempotent)
     _fakes(tmp_path, *DEFAULT_FAKES, "git", state={"git_log": _git_log(subjects, series)})
     rc, out = _run_script(CHECK_PATCHES, "--apply", env=env)
-    assert rc == 0 and out.rstrip().splitlines()[-1] == "PATCHES_OK applied=9/9 newly_applied=0"
+    assert rc == 0 and out.rstrip().splitlines()[-1] == f"PATCHES_OK applied={N_PATCHES}/{N_PATCHES} newly_applied=0"
     assert _git_calls(env) == [["-C", str(miles), *GIT_LOG_ARGV]]
     # no .git under MILES_SRC: FATAL before any git call; under --dry-run a WARN and every entry counts as missing
     empty = tmp_path / "empty"
@@ -4064,7 +4109,7 @@ def test_check_patches_passes_on_applied_subjects_and_names_the_missing_one(tmp_
     rc, out = _run_script(CHECK_PATCHES, "--apply", "--dry-run", env=env_empty)
     assert rc == 0, out
     assert f"WARN: no git checkout at {empty} (MILES_SRC)" in out and "DRY_RUN git_log" not in out
-    assert len([line for line in out.splitlines() if line.startswith("DRY_RUN git_am:")]) == 9 and _git_calls(env_empty) == []
+    assert len([line for line in out.splitlines() if line.startswith("DRY_RUN git_am:")]) == N_PATCHES and _git_calls(env_empty) == []
     # --help prints the header; an unknown flag is a FATAL
     rc, out = _run_script(CHECK_PATCHES, "--help", env=env)
     assert rc == 0 and out.startswith("scripts/check_patches.sh — the miles patch gate.") and "--apply" in out
@@ -4123,7 +4168,7 @@ def test_no_reference_to_infra_patches_remains():
     hits = [h for h in proc.stdout.splitlines() if not (h.startswith("./patches/miles/README.md:") and history.search(h))]
     assert hits == [], "\n".join(hits)
     assert (PATCHES_DIR / "series").is_file() and (PATCHES_DIR / "README.md").is_file()
-    assert len(list(PATCHES_DIR.glob("miles-*.patch"))) == 9 and not (REPO / "infra" / "patches").exists()
+    assert len(list(PATCHES_DIR.glob("miles-*.patch"))) == N_PATCHES and not (REPO / "infra" / "patches").exists()
 
 
 # ---- the example wrapper, the self-test, the smoke, the setup and the docs (C10) ------------------------------
@@ -4136,10 +4181,8 @@ SETUP = "scripts/setup.sh"
 FAKE_ENV = REPO / "tests" / "fake_env.sh"
 NEW_DOCS = ("docs/cluster.md", "docs/containers.md", "docs/local_setup.md", "docs/data.md")
 SITE_FLAG = re.compile(r"--account|--partition|--qos|--container-image")
-MILES_FAST_FIRST = "tests/fast/router/test_sessions.py"
-MILES_FAST_LAST = "tests/fast/ray/test_train_actor_rpc_surface.py"
-MILES_FAST_DESELECT = ("tests/fast/utils/test_arguments.py::TestSecretArgumentsAreClassified::"
-                       "test_every_secret_looking_miles_flag_is_either_redacted_or_declared_harmless")
+MILES_FAST_FIRST = "tests/fast/ray/rollout/test_metrics.py"
+MILES_FAST_LAST = "tests/fast/backends/training_utils/loss/test_fp32_lm_head.py"
 
 
 def _contract_names():
@@ -4208,7 +4251,7 @@ def test_contract_selftest_passes_under_the_fake_env(tmp_path):
     assert "FATAL" not in out and not (tmp_path / "RM_CALLED").exists()
     assert "selftest: CONTRACT_VERSION=1" in out and "DRY_RUN driver:" in out
     assert (fake_root / "tmp" / "miles-agent-selftest" / "policy" / "config.json").is_file()  # the one stub dir
-    assert f"--preempt-sentinel {fake_root}/sync/1_0/preempt" in out
+    assert f"--save-trigger-sentinel {fake_root}/sync/1_0/preempt.save" in out
     assert f"--save-dir {fake_root}/project/results/selftest/ " in out
     assert f"selftest: {EXAMPLE} carries no site-specific scheduler flag outside a comment" in out
     assert "CONTRACT_VAR name=GYM_VENV_ROOT state=set" in out and "DRY_RUN gym: uv run gym env start" in out
@@ -4240,7 +4283,7 @@ def test_contract_selftest_passes_under_the_fake_env(tmp_path):
     assert rc == 0, out
     assert re.fullmatch(r"CONTRACT_SELFTEST_OK vars=\d+/43", out.rstrip().splitlines()[-1])
     assert "selftest: CONTRACT_VERSION=<unset: local mode>" in out
-    assert f"--preempt-sentinel {REPO}/results/selftest/stop" in out and f"--save-dir {REPO}/results/selftest/ " in out
+    assert f"--save-trigger-sentinel {REPO}/results/selftest/stop.save" in out and f"--save-dir {REPO}/results/selftest/ " in out
     assert (tmpdir / "miles-agent-selftest" / "policy" / "config.json").is_file()
     assert not (REPO / "results" / "selftest").exists()
     # --help prints the header; an unknown flag is a FATAL
@@ -4252,7 +4295,7 @@ def test_contract_selftest_passes_under_the_fake_env(tmp_path):
 
 def test_smoke_tests_dry_run_prints_both_pytest_lines(tmp_path):
     """--dry-run: the repo's pytest line (cwd $REPO) and, when $MILES_ROOT/tests/fast exists, the miles fast-test
-    line (cwd $MILES_ROOT, `env -u CUDA_VISIBLE_DEVICES`, the 17 files, the one --deselect); without tests/fast a
+    line (cwd $MILES_ROOT, `env -u CUDA_VISIBLE_DEVICES`, the 7 files); without tests/fast a
     WARN and one line. The real run with the fake python3: two pytest calls from the two dirs, the second without
     CUDA_VISIBLE_DEVICES, `CONTRACT_TESTS_OK` last; a failing suite is a FATAL without the marker."""
     miles = tmp_path / "miles"
@@ -4265,10 +4308,9 @@ def test_smoke_tests_dry_run_prints_both_pytest_lines(tmp_path):
     assert _dry(out, "pytest_repo") == ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", "tests"]
     argv = _dry(out, "pytest_miles")
     assert argv[:9] == ["env", "-u", "CUDA_VISIBLE_DEVICES", "python3", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-    files = argv[9:argv.index("--deselect")]
-    assert len(files) == 17 and files[0] == MILES_FAST_FIRST and files[-1] == MILES_FAST_LAST
-    assert all(f.startswith("tests/fast/") and f.endswith(".py") for f in files) and len(set(files)) == 17
-    assert argv[-2:] == ["--deselect", MILES_FAST_DESELECT]
+    files = argv[9:]
+    assert len(files) == 7 and files[0] == MILES_FAST_FIRST and files[-1] == MILES_FAST_LAST
+    assert all(f.startswith("tests/fast/") and f.endswith(".py") for f in files) and len(set(files)) == 7
     assert "CONTRACT_TESTS_OK" not in out and _calls(env) == []
     # no tests/fast under MILES_ROOT: the WARN, one pytest line
     bare = tmp_path / "bare"
@@ -4284,7 +4326,7 @@ def test_smoke_tests_dry_run_prints_both_pytest_lines(tmp_path):
     calls = _calls(env, "python3")
     assert [Path(c["cwd"]).resolve() for c in calls] == [REPO.resolve(), miles.resolve()]
     assert calls[0]["argv"] == ["-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", "tests"]
-    assert calls[1]["argv"][:5] == ["-m", "pytest", "-q", "-p", "no:cacheprovider"] and calls[1]["argv"][-2:] == ["--deselect", MILES_FAST_DESELECT]
+    assert calls[1]["argv"][:5] == ["-m", "pytest", "-q", "-p", "no:cacheprovider"] and calls[1]["argv"][-1] == MILES_FAST_LAST
     assert calls[0]["env"].get("CUDA_VISIBLE_DEVICES") == "0" and "CUDA_VISIBLE_DEVICES" not in calls[1]["env"]
     assert out.rstrip().splitlines()[-1] == "CONTRACT_TESTS_OK"
     # no tests/fast, for real: one call (a fresh call log), the WARN, the marker
@@ -4316,7 +4358,7 @@ def _setup_tree(tmp_path):
 def test_setup_dry_run_lists_submodules_patches_and_uv(tmp_path):
     """--dry-run on a fresh clone (both submodules empty): the argv of every step in order (submodules,
     check_patches, uv_venv, uv_pip, local_env), nothing executed, no marker. The real run with the fakes: `git
-    submodule update --init --recursive` for both, check_patches.sh --apply (its log, 9 am, log), uv venv + uv pip
+    submodule update --init --recursive` for both, check_patches.sh --apply (its log, one am per patch, log), uv venv + uv pip
     into <root>/.venv, local.env copied, `SETUP_OK ...` last. An initialised submodule at its gitlink or ahead of it
     (the patched miles) and an existing local.env are left alone (the real checkout: the two read-only git calls per
     initialised submodule, no submodule line; an exported tree without .git gets the init planned); one whose HEAD is
@@ -4343,14 +4385,15 @@ def test_setup_dry_run_lists_submodules_patches_and_uv(tmp_path):
     assert rc == 0, out
     git = _git_calls(env)
     assert git[0] == ["-C", str(root), "submodule", "update", "--init", "--recursive", "3rdparty/miles", "3rdparty/Gym"]
-    assert git[1] == ["-C", str(miles_src), *GIT_LOG_ARGV] and git[-1] == git[1] and len(git) == 12
-    assert [argv[-1] for argv in git[2:11]] == [str(root / "patches" / "miles" / n) for n in _series()]
+    # submodule update, the log read, one am per patch, the log read again
+    assert git[1] == ["-C", str(miles_src), *GIT_LOG_ARGV] and git[-1] == git[1] and len(git) == N_PATCHES + 3
+    assert [argv[-1] for argv in git[2 : 2 + N_PATCHES]] == [str(root / "patches" / "miles" / n) for n in _series()]
     assert [c["argv"] for c in _calls(env, "uv")] == [
         ["venv", "--allow-existing", "--python", "3.13.14", str(root / ".venv")],
         ["pip", "install", "-p", str(root / ".venv"), "--group", f"{root}/pyproject.toml:test"],
     ]
     assert local_env.read_text() == (REPO / "local.env.example").read_text()
-    assert "PATCHES_OK applied=9/9 newly_applied=9" in out and "setup: next steps" in out
+    assert f"PATCHES_OK applied={N_PATCHES}/{N_PATCHES} newly_applied={N_PATCHES}" in out and "setup: next steps" in out
     assert out.rstrip().splitlines()[-1] == f"SETUP_OK venv={root}/.venv local_env={local_env}"
     assert not (tmp_path / "RM_CALLED").exists()
     # a second run: the submodules initialised (markers) and local.env there -> no submodule line, no cp

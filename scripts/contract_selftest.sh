@@ -10,7 +10,8 @@
 #      GPUS_PER_NODE=${GPUS_PER_NODE:-1} and, when POLICY_HF is unset, a stub policy dir (an empty config.json at
 #      ${TMPDIR:-/tmp}/miles-agent-selftest/policy: ONE dir, created once and overwritten by every run, never removed)
 #      so that the dry run does not WARN about the policy, and checks that its `DRY_RUN driver:` line carries
-#      `--preempt-sentinel <PREEMPT_SENTINEL>` (the wrapper's, else $MILES_AGENT_RESULTS/selftest/stop) and
+#      `--save-trigger-sentinel <PREEMPT_SENTINEL>.save` (the wrapper's sentinel, else $MILES_AGENT_RESULTS/
+#      selftest/stop; the entry raises the trigger when the sentinel appears) and
 #      `--save-dir <MILES_AGENT_RESULTS>/selftest/` (= the wrapper's RESULTS_DIR when it exports one);
 #   5. checks that the example wrappers carry none of --account --partition --qos --container-image outside a comment
 #      (a site's lines stay comments);
@@ -84,7 +85,7 @@ echo "selftest: CONTRACT_VERSION=${CONTRACT_VERSION:-<unset: local mode>}"
 # ---- 4. the entry's argv-only dry run ----
 export GPUS_PER_NODE=${GPUS_PER_NODE:-1}
 RECIPE=${RECIPE:-alfworld}
-EXPECT_SENTINEL=${PREEMPT_SENTINEL:-$MILES_AGENT_RESULTS/selftest/stop}
+EXPECT_TRIGGER=${PREEMPT_SENTINEL:-$MILES_AGENT_RESULTS/selftest/stop}.save
 EXPECT_SAVE=$MILES_AGENT_RESULTS/selftest/
 if is_dry_run; then
   dry_run_print run_local bash "$RUN_LOCAL" --dry-run --recipe "$RECIPE" --run-tag selftest
@@ -105,17 +106,17 @@ else
   DRIVER=$(printf '%s\n' "$OUT" | grep '^DRY_RUN driver:' || true)
   [ -n "$DRIVER" ] || fatal "scripts/run_local.sh --dry-run printed no 'DRY_RUN driver:' line"
   # the entry quotes its argv with %q: compare the same spelling (a trailing blank closes the last word)
-  Q_SENTINEL=$(printf '%q' "$EXPECT_SENTINEL")
+  Q_TRIGGER=$(printf '%q' "$EXPECT_TRIGGER")
   Q_SAVE=$(printf '%q' "$EXPECT_SAVE")
   case "$DRIVER " in
-    *"--preempt-sentinel $Q_SENTINEL "*) ;;
-    *) fatal "the driver line lacks --preempt-sentinel $Q_SENTINEL: $DRIVER" ;;
+    *"--save-trigger-sentinel $Q_TRIGGER "*) ;;
+    *) fatal "the driver line lacks --save-trigger-sentinel $Q_TRIGGER: $DRIVER" ;;
   esac
   case "$DRIVER " in
     *"--save-dir $Q_SAVE "*) ;;
     *) fatal "the driver line lacks --save-dir $Q_SAVE: $DRIVER" ;;
   esac
-  echo "selftest: the driver line carries --preempt-sentinel $EXPECT_SENTINEL and --save-dir $EXPECT_SAVE"
+  echo "selftest: the driver line carries --save-trigger-sentinel $EXPECT_TRIGGER and --save-dir $EXPECT_SAVE"
 fi
 
 # ---- 5. the example wrappers: a site's scheduler flags only as comments ----

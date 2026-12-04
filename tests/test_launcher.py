@@ -443,10 +443,10 @@ def test_filter_paths_resolve_to_functions_in_dapo_filter_module():
 
 def test_context_budget_and_packing(stubs):
     cap = _run(stubs, "webshop")
-    assert _flag(cap, "--rollout-max-context-len") == "32768"
+    assert _flag(cap, "--rollout-max-prompt-len") == "32767"
     assert _flag(cap, "--max-tokens-per-gpu") == "32768"
     cap = _run(stubs, "search_r1")
-    assert _flag(cap, "--rollout-max-context-len") == "16384"
+    assert _flag(cap, "--rollout-max-prompt-len") == "16383"
     assert _flag(cap, "--max-tokens-per-gpu") == "16384"
     assert _flag(cap, "--rollout-max-response-len") == "1024"
     # search_r1 keeps its coupled semantics: packing follows the context
@@ -613,11 +613,15 @@ def test_wandb_run_id_persists_across_links(stubs, tmp_path, monkeypatch):
     assert not (tmp_path / "arm4").exists()
 
 
-def test_preempt_sentinel_reaches_miles(stubs):
-    assert "--preempt-sentinel" not in _tokens(_run(stubs, "alfworld"))
-    cap = _run(stubs, "alfworld", preempt_sentinel="/sync/preempt")
-    assert _flag(cap, "--preempt-sentinel") == "/sync/preempt" and "--save" in _tokens(cap)
-    assert "--preempt-sentinel" not in _tokens(_run(stubs, "alfworld", preempt_sentinel="/sync/preempt", save_interval=0))  # miles asserts --save next to the sentinel
+def test_save_trigger_reaches_miles(stubs, capsys):
+    assert "--save-trigger-sentinel" not in _tokens(_run(stubs, "alfworld"))
+    cap = _run(stubs, "alfworld", save_trigger_sentinel="/sync/preempt.save")
+    assert _flag(cap, "--save-trigger-sentinel") == "/sync/preempt.save" and "--save" in _tokens(cap)
+    capsys.readouterr()
+    # miles asserts --save next to the trigger, and save_interval 0 passes no --save: dropped, with a warning
+    cap = _run(stubs, "alfworld", save_trigger_sentinel="/sync/preempt.save", save_interval=0)
+    assert "--save-trigger-sentinel" not in _tokens(cap)
+    assert "WARN: --save-trigger-sentinel dropped" in capsys.readouterr().err
 
 
 def test_cleanup_spares_the_external_ray_head(stubs, monkeypatch):
@@ -656,6 +660,9 @@ def test_shared_science_flags_present(stubs):
             ("--eval-reward-key", "env"),
             ("--custom-agent-function-path", "miles_agent.gym_bridge.run"),
             ("--custom-rm-path", "miles_agent.reward_routing.reward_func"),
+            ("--custom-rollout-log-function-path", "miles_agent.env_metrics.log_rollout_data"),
+            ("--custom-eval-rollout-log-function-path", "miles_agent.env_metrics.log_eval_rollout_data"),
+            ("--custom-megatron-init-path", "miles_agent.te_fa4_window.fix_te_fa4_window"),
         ):
             assert _flag(cap, flag) == value, (recipe, flag)
         assert "--observe-training-entropy" in toks and "--use-session-server" in toks
@@ -1362,7 +1369,7 @@ def test_opd_preset_flags(stubs, recipe, capsys):
         ("--n-samples-per-eval-prompt", "1"),
         ("--rollout-max-response-len", "512"),
         ("--eval-max-response-len", "4096"),
-        ("--rollout-max-context-len", "32768"),
+        ("--rollout-max-prompt-len", "32767"),
         ("--max-tokens-per-gpu", "32768"),
         ("--lr", "1e-6"),
         ("--lr-decay-style", "constant"),
@@ -1490,7 +1497,7 @@ def test_opd_preset_pilot_and_eval_lines(stubs, recipe):
         ("--rollout-batch-size", "16"),
         ("--n-samples-per-prompt", "8" if recipe == "webshop" else "1"),
         ("--rollout-max-response-len", "512"),
-        ("--rollout-max-context-len", "32768"),
+        ("--rollout-max-prompt-len", "32767"),
         ("--seed", "42"),
         ("--eval-interval", "1000000"),
         ("--save-interval", "1000000"),

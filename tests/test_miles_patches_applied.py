@@ -65,7 +65,7 @@ def _series_entries():
 
 def test_series_lists_every_patch_once_in_readme_order():
     """patches/miles/series == the set of patches/miles/miles-*.patch, each once, and the README's `git am` recipe
-    names them in series order (fp32-lm-head before its hybrid follow-up, which the two after it build on);
+    names them in series order (fp32-lm-head before its hybrid follow-up, which builds on it);
     patch_ids.txt pins the same set."""
     series = _series_entries()
     assert len(series) == len(set(series)), f"a patch is listed twice: {series}"
@@ -74,7 +74,6 @@ def test_series_lists_every_patch_once_in_readme_order():
     am_lines = re.findall(r"^\s+git am \.\./\.\./patches/miles/(\S+)\s*$", README.read_text(), re.M)
     assert am_lines == series
     assert series.index("miles-fp32-lm-head.patch") < series.index("miles-fp32-lm-head-hybrid.patch")
-    assert series.index("miles-fp32-lm-head-hybrid.patch") < series.index("miles-mamba-packed-seq-idx.patch")
     assert series[-1] == "miles-qwen3.5-2B-model-args.patch"
 
 

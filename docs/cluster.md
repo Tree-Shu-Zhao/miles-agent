@@ -36,7 +36,7 @@ which is private) and where the entries read it (a file of this repository), nev
 | `CONTRACT_VERSION` | 1; entry FATALs on an unknown major; unset = local mode | `lib/job_common.sh` `jc_prologue`; `scripts/lib/common.sh` `contract_check` |
 | `RUN_TAG` | `[A-Za-z0-9._-]+`, collision-guarded by the stage launcher | `lib/sbatch_stage.sh` (exported from the launch line), `lib/job_common.sh` `jc_prologue` (the shape check); `scripts/run_local.sh` `--run-tag`, `scripts/lib/common.sh` `run_dirs` |
 | `JOB_ID JOB_RESTART JOB_NAME` | `SLURM_JOB_ID`, `SLURM_RESTART_COUNT` (0), `SLURM_JOB_NAME`; the entry never reads `SLURM_*` | `lib/job_common.sh` `jc_prologue`; `scripts/lib/common.sh` (`JOB_ID`, the log suffixes; the other two are not read by the entries) |
-| `NNODES NODE_RANK HEAD_IP NODE_IP` | node count, rank, head and own IPv4; entry validates `TOPOLOGY` vs `NNODES` itself | `lib/job_common.sh` `jc_prologue` (`NNODES HEAD_IP`), `jobs/run_inner.sh`, `jobs/run_sandboxed_inner.sh` (`NODE_RANK NODE_IP`, per task); `scripts/run_local.sh`, `scripts/lib/common.sh` `node_ip` |
+| `NNODES NODE_RANK HEAD_IP NODE_IP` | node count, rank, head and own IPv4 (the head is the node of a step's task 0, where `NODE_RANK` 0 runs: a multi-node job asks a step, since a step's task order can differ from the node list's); entry validates `TOPOLOGY` vs `NNODES` itself | `lib/job_common.sh` `jc_prologue` (`NNODES HEAD_IP`), `jobs/run_inner.sh`, `jobs/run_sandboxed_inner.sh` (`NODE_RANK NODE_IP`, per task); `scripts/run_local.sh`, `scripts/lib/common.sh` `node_ip` |
 | `GPUS_PER_NODE` | `SLURM_GPUS_ON_NODE` else profile `GPUS_PER_NODE` else 0, always exported; the entry measures only when unset (local mode) | `lib/job_common.sh` `jc_prologue`; `scripts/lib/common.sh` `measure_gpus` |
 | `PROJECT_DIR` + `MODELS_DIR DATA_DIR RESULTS_DIR RUNS_DIR TOOLS_DIR IMAGES_DIR STAGE_TARS_DIR` | `$PROJECT_DIR/{models,data,results,runs,tools,images,stage_tars}` (= `$P` today) | `lib/job_common.sh` `jc_project` (`PROJECT_DIR` from the adapter's `projects/<name>/project.env`); `scripts/lib/common.sh` (the roots, `RUNS_DIR`, `scienceworld_java_home`; `IMAGES_DIR STAGE_TARS_DIR` are the wrapper's own) |
 | `CACHE_DIR HF_HOME HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 NO_EGRESS` | hub cache + offline; `NO_EGRESS` is 1 unless the profile's `EGRESS` lists the GPU nodes; entry never downloads under `NO_EGRESS` | `lib/job_common.sh` `jc_project` (`CACHE_DIR HF_HOME`), `lib/gpu_env.sh` `jc_gpu_env` (the offline flags, `NO_EGRESS`); `scripts/smoke_tests.sh` (`HF_HOME`), the hub libraries |
@@ -44,7 +44,7 @@ which is private) and where the entries read it (a file of this repository), nev
 | `TMPDIR TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR TRITON_PTXAS_PATH NCCL_*` | `TMPDIR TRITON_PTXAS_PATH NCCL_*` from the profile's `HW_ENV`, the two JIT caches under `$NODE_LOCAL/jit/`; the training entry sets none of them | `lib/gpu_env.sh` `jc_gpu_env`; read by the engines and the compilers |
 | `STAGE_DIR STAGE_SHA INFRA_SHA` | `$PROJECT_DIR/jobs/<stage>`, project tar sha (EXPECT_SHA-verified), cluster-jobs sha | `lib/sbatch_stage.sh` (`STAGE_DIR`), `lib/job_common.sh` `jc_stage_gate` (the two shas, `STAGE_SHA_OK`); read by the wrapper's own jobs, not by the entries |
 | `SYNC_DIR` | per job+restart; files `ENDED preempt preempt.done TEACHER_URL TEACHER_FAILED env_lost` | `lib/job_common.sh` `jc_project`; `scripts/lib/common.sh` `run_dirs`, `scripts/lib/ray.sh` (`ENDED`), `scripts/teacher_node.sh` (`TEACHER_URL TEACHER_FAILED`); `env_lost` by the sandbox-env watchers (`sandbox/env_job/sandbox_env_client.sh` `swe_env_watch`, `sandbox/env_job/sandbox_env_ctl.py` `cmd_watch`, its `--lost-file` from `jobs/run_sandboxed_inner.sh`) |
-| `PREEMPT_SENTINEL` | `$SYNC_DIR/preempt` (D16) | `lib/preempt.sh` (sourced by `jc_preempt_arm`); `scripts/lib/common.sh` `run_dirs` / `arm_preempt_trap`, `scripts/run_local.sh` (`--preempt-sentinel`) |
+| `PREEMPT_SENTINEL` | `$SYNC_DIR/preempt` (D16) | `lib/preempt.sh` (sourced by `jc_preempt_arm`); `scripts/lib/common.sh` `run_dirs` / `arm_preempt_trap`, `scripts/run_local.sh` (`--save-trigger-sentinel <sentinel>.save`, `<sentinel>.done`) |
 | `WANDB_API_KEY HF_TOKEN` | from `PROJECT_SECRETS="wandb_key:WANDB_API_KEY hf_token:HF_TOKEN"` via `jc_secret` under `set +x`; unset when `WANDB_ENABLE=0` | `lib/job_common.sh` `jc_secrets_load` / `jc_secret`; `scripts/run_local.sh` (`WANDB_ENABLE`), the driver's dashboard client and the hub libraries |
 | `NEMO_GYM_URL` (opt) | preset => external agent server(s), entry starts no gym | `jobs/run_sandboxed_inner.sh` (the sandbox jobs' agents), else the launch line; `scripts/run_local.sh`, `scripts/lib/gym_ladder.sh` `recipe_vars` (tmax requires it), `miles_agent/gym_bridge.py` `agent_urls` |
 | `TEACHER_URL` (opt), `RETRIEVER_URL` (opt) | `TEACHER_URL`: an already serving teacher (the launch line; no node of the run serves one then). `RETRIEVER_URL`: rank 0's tailnet bridge exports `<NAME>_URL=http://127.0.0.1:<port>` per `PROJECT_TAILNET_TARGETS` entry (`retriever:6100`) when the adapter's `PROJECT_TAILNET_WHEN` hook asks (`RECIPE=search_r1`; `TAILNET_BRIDGES=auto`, the default) or `TAILNET_BRIDGES=1` forces them (`0` skips them); `TAILNET_BRIDGES_SKIPPED` otherwise | `jobs/run_inner.sh` `tailnet_bridges` / `tailnet_wanted`, `projects/miles-agent/hooks.sh` `project_tailnet_when`; `scripts/run_local.sh`, `scripts/teacher_node.sh` `teacher_gate`, `scripts/lib/gym_ladder.sh` `recipe_vars` / `pre_ray_search_r1` |
@@ -84,13 +84,17 @@ The rest of `scripts/` is for people and for the entries themselves: `start_gym.
 ## C. preemption / time limit
 
 Wrapper `#SBATCH --signal=B:USR1@600` (the lead the profile's `PREEMPT_LEAD_S` records) -> `touch $PREEMPT_SENTINEL`,
-kill watchdog, wait (`lib/preempt.sh` `preempt_on_signal`, `preempt_run_step`) -> entry passed `--preempt-sentinel`,
-refuses to start if it pre-exists (`scripts/run_local.sh`), every rank traps TERM/USR1 -> touch
-(`scripts/lib/common.sh` `arm_preempt_trap`) -> driver (`patches/miles/miles-preempt-save.patch`) finishes the step,
-saves, writes `<sentinel>.done={"rollout_id":N}` -> entry `RUN_INNER_PREEMPT_STOP rc= durable=`
-(`scripts/run_local.sh`) -> wrapper `PREEMPT_REQUEUE=auto|always|never`: `scontrol requeue` on `PreemptTime` else exit
-75 `JOB_STOPPED_TO_RESUME_<job> durable=` (`lib/preempt.sh` `preempt_finish`). Student:
-`touch results/<tag>/stop` (the driver saves first); remove it, then rerun the same tag to resume. The trap lives in the ENTRY (a trap in `jobs/run_inner.sh` dies
+kill watchdog, wait (`lib/preempt.sh` `preempt_on_signal`, `preempt_run_step`) -> entry refuses to start the driver
+if the sentinel pre-exists and passes miles `--save-trigger-sentinel <sentinel>.save` (`scripts/run_local.sh`), every
+rank traps TERM/USR1 -> touch (`scripts/lib/common.sh` `arm_preempt_trap`) -> entry touches `<sentinel>.save`; miles
+saves at its next train step (the rollout in flight is finished and trained on, then a synchronous save) and removes
+the file -> entry writes `<sentinel>.done={"rollout_id": N}` (N from the checkpoint tracker), stops the driver's ray
+job and the driver: `RUN_INNER_PREEMPT_STOP rc=0 durable=` (`scripts/run_local.sh`); a driver that ends before the
+save leaves no `.done` (`durable=none`, its own rc) -> wrapper `PREEMPT_REQUEUE=auto|always|never`: `scontrol requeue`
+on `PreemptTime` else exit 75 `JOB_STOPPED_TO_RESUME_<job> durable=` (`lib/preempt.sh` `preempt_finish`). The lead
+must cover the rest of one rollout, one train step and the save; otherwise the kill comes first and the run resumes
+from its last periodic save. Student: `touch results/<tag>/stop` (the driver saves first); remove it, then rerun the
+same tag to resume. The trap lives in the ENTRY (a trap in `jobs/run_inner.sh` dies
 at `exec`, S3). A step that failed with the sentinel raised but no signal to the job and no save (the step's
 `--kill-on-bad-exit` TERMed the other tasks and their traps raised it) is a crash, not a preemption, unless
 `PREEMPT_REQUEUE=always` or the job carries a `PreemptTime` (`auto`): the wrapper prints `FATAL: the main step failed (rc=N) with no signal to this job and no save`
@@ -141,7 +145,7 @@ commented `srun --container-image=... --container-mounts=...` line shows the con
 fake Contract A under `FAKE_ENV_ROOT`, addresses from the documentation range 192.0.2.x, every optional exported
 empty) it parses every public script and the example wrappers, lists each Contract A name as set or unset, checks
 the contract version, runs `scripts/run_local.sh --dry-run --recipe alfworld --run-tag selftest` and verifies that
-the driver line carries the wrapper's `--preempt-sentinel` and `--save-dir`, greps the example for active site
+the driver line carries `--save-trigger-sentinel` on the wrapper's sentinel and `--save-dir`, greps the example for active site
 flags, and ends with `CONTRACT_SELFTEST_OK vars=43/43`:
 
     . tests/fake_env.sh && bash scripts/contract_selftest.sh
@@ -154,11 +158,11 @@ whatever names the shell happens to have.
 ## Containers without a scheduler plugin
 
 The training entries run in the miles image (docs/containers.md: the tag `3rdparty/miles` pins,
-`radixark/miles:v0.1.2` today, with the checkout mounted at its own path and the patched `3rdparty/miles` at
+`radixark/miles:v0.2.0` today, with the checkout mounted at its own path and the patched `3rdparty/miles` at
 `/root/miles`). Under a scheduler's container plugin the wrapper passes the image and the mounts as step flags
 (the commented line of the example). Without one, enroot alone does the same on a node:
 
-    enroot import -o miles.sqsh docker://radixark/miles:v0.1.2
+    enroot import -o miles.sqsh docker://radixark/miles:v0.2.0
     enroot create --name miles miles.sqsh
     enroot start --rw --mount "$REPO:$REPO" --mount "$REPO/3rdparty/miles:/root/miles" --mount "$PROJECT_DIR:$PROJECT_DIR" \
       miles bash -c 'cd "$REPO" && exec bash scripts/run_local.sh'

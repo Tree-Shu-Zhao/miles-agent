@@ -19,10 +19,10 @@ per sample.
  5 files changed, 29 insertions(+), 5 deletions(-)
 
 diff --git a/miles/ray/rollout/metrics.py b/miles/ray/rollout/metrics.py
-index ded44d49b..77a6377c9 100644
+index 5a2826b50..396f0f658 100644
 --- a/miles/ray/rollout/metrics.py
 +++ b/miles/ray/rollout/metrics.py
-@@ -207,7 +207,12 @@ def _compute_training_sample_metrics(args: Any, samples: list[Sample]) -> dict[s
+@@ -264,7 +264,12 @@ def _compute_training_sample_metrics(args: Any, samples: list[Sample]) -> dict[s
      for position, sample in enumerate(samples):
          rollout_key = _get_rollout_key(sample, position)
  
@@ -37,10 +37,10 @@ index ded44d49b..77a6377c9 100644
              rewards_by_rollout.setdefault(rollout_key, []).append(raw_reward)
  
 diff --git a/miles/ray/rollout/train_data_conversion.py b/miles/ray/rollout/train_data_conversion.py
-index bfc62c4cb..4044cabdf 100644
+index aac81df7d..29b0bd0d1 100644
 --- a/miles/ray/rollout/train_data_conversion.py
 +++ b/miles/ray/rollout/train_data_conversion.py
-@@ -107,9 +107,14 @@ def convert_samples_to_train_data(
+@@ -127,9 +127,14 @@ def convert_samples_to_train_data(
  
      train_data["rollout_mask_sums"] = _compute_rollout_mask_sums(train_data["rollout_ids"], loss_masks)
  
@@ -58,10 +58,10 @@ index bfc62c4cb..4044cabdf 100644
      # For rollout buffer
      if samples[0].metadata and "round_number" in samples[0].metadata:
 diff --git a/miles/rollout/inference_rollout/inference_rollout_eval.py b/miles/rollout/inference_rollout/inference_rollout_eval.py
-index f87347df0..5020375c7 100644
+index 7c2e8f720..75346b014 100644
 --- a/miles/rollout/inference_rollout/inference_rollout_eval.py
 +++ b/miles/rollout/inference_rollout/inference_rollout_eval.py
-@@ -126,7 +126,12 @@ async def eval_rollout_single_dataset(
+@@ -142,7 +142,12 @@ async def eval_rollout_single_dataset(
      reward_key = args.eval_reward_key or args.reward_key
      return {
          dataset_cfg.name: {
@@ -76,10 +76,10 @@ index f87347df0..5020375c7 100644
              "samples": data,
          }
 diff --git a/miles/rollout/sglang_rollout.py b/miles/rollout/sglang_rollout.py
-index cd859361e..b9874ace6 100644
+index b41981745..7fb31cd8e 100644
 --- a/miles/rollout/sglang_rollout.py
 +++ b/miles/rollout/sglang_rollout.py
-@@ -686,7 +686,12 @@ async def eval_rollout_single_dataset(
+@@ -735,7 +735,12 @@ async def eval_rollout_single_dataset(
      reward_key = args.eval_reward_key or args.reward_key
      return {
          dataset_cfg.name: {
@@ -94,10 +94,10 @@ index cd859361e..b9874ace6 100644
              "samples": data,
          }
 diff --git a/miles/utils/types.py b/miles/utils/types.py
-index 0f406bdd9..679a862e9 100644
+index 3a204b78e..36fb5964e 100644
 --- a/miles/utils/types.py
 +++ b/miles/utils/types.py
-@@ -234,6 +234,10 @@ class Sample:
+@@ -345,6 +345,10 @@ class Sample:
          return sample
  
      def get_reward_value(self, args) -> float:

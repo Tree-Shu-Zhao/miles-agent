@@ -2,35 +2,37 @@
 
 Patch-form copies of every local change carried on the 3rd-party pins.
 
-The `3rdparty/miles` gitlink pins the UPSTREAM base commit (`a22fd8241`, the
-`v0.1.2` release tag, which anyone can fetch from radixark/miles). The patched
+The `3rdparty/miles` gitlink pins the UPSTREAM base commit (`8e419cc73`, the
+`v0.2.0` release tag, which anyone can fetch from radixark/miles). The patched
 commits exist only in local working trees, so the live source is always
 **base + these patches applied with `git am`**, in this order:
 
     cd 3rdparty/miles
-    git checkout v0.1.2             # the pinned upstream base, a22fd8241
-    git am ../../patches/miles/miles-env-metrics.patch
+    git checkout v0.2.0             # the pinned upstream base, 8e419cc73
     git am ../../patches/miles/miles-reward-key-none-safe.patch
     git am ../../patches/miles/miles-save-while-resident.patch
-    git am ../../patches/miles/miles-session-text-parts.patch
-    git am ../../patches/miles/miles-preempt-save.patch
     git am ../../patches/miles/miles-fp32-lm-head.patch
     git am ../../patches/miles/miles-fp32-lm-head-hybrid.patch
-    git am ../../patches/miles/miles-mamba-packed-seq-idx.patch
     git am ../../patches/miles/miles-qwen3.5-2B-model-args.patch
     # conflicts: git apply --3way <patch> then resolve + commit
 
-Verified 2026-10-17: on a fresh `v0.1.2` checkout this sequence applies with
-plain `git am` and gives tree `901563c5a4` (only the commit SHAs differ
-between checkouts; `254a2eb05f` without the last patch, `1751a6d0aa` without
-the last two, `e19020e605` without the last three, `4cfed940e7` without the
+Verified 2026-12-04: on a fresh `v0.2.0` checkout this sequence applies with
+plain `git am` and gives tree `c461f6bc2d` (only the commit SHAs differ
+between checkouts; `10c9fda31a` without the last patch, `9916494a27` without
+the last two, `c1ff3ccad8` without the last three, `c983ea0703` without the
 last four). `patch_ids.txt` pins each patch's `git patch-id --stable`;
-`tests/test_miles_patches_applied.py` checks both the ids and the working
-tree. The bump from `c7d81d478` (840 upstream commits) dropped
-`miles-weight-version-spans.patch` and half of the former
-`miles-session-client-view.patch`, which upstream now covers, and
-`miles-qwen25-tito.patch` went with Qwen2.5 itself; the sections below say
-what each remaining patch needed. Consequences:
+`tests/test_miles_patches_applied.py` checks both the ids and the working tree.
+The bump from `v0.1.2` (414 upstream commits) dropped four patches:
+`miles-mamba-packed-seq-idx.patch` (upstream covers it),
+`miles-env-metrics.patch` (miles' log hooks do the job),
+`miles-session-text-parts.patch` (no agent here sends part lists) and
+`miles-preempt-save.patch` (the entry stops on miles' own
+`--save-trigger-sentinel`); their sections below say why. Three patches needed
+a port (the v0.2.0 notes in their sections) and two applied unchanged
+(reward-key-none-safe, qwen3.5-2B-model-args: same patch ids as before). The bump from `c7d81d478` to `v0.1.2` (840 upstream
+commits) dropped `miles-weight-version-spans.patch` and half of the former
+`miles-session-client-view.patch`, and `miles-qwen25-tito.patch` went with
+Qwen2.5 itself. Consequences:
 
 - `git submodule status` shows `+` for 3rdparty/miles by design; `.gitmodules`
   sets `ignore = all` so `git status` / `git add -A` / `git add -u` leave it
@@ -44,6 +46,86 @@ what each remaining patch needed. Consequences:
 - Upstream bump = move the gitlink to the new base, `git checkout <base>`,
   re-`git am` the patches, re-export them with `git format-patch` if they
   needed conflict resolution, and update the SHA above.
+
+## Dropped on the v0.2.0 bump: miles-mamba-packed-seq-idx.patch
+
+It set `PackedSeqParams.seq_idx` from the packed boundaries, so that Megatron's
+Mamba mixer restarts its conv and SSM states at every packed sample. Upstream
+does the same since #4222 (`fix(megatron): reset Mamba state at packed-sample
+boundaries in THD`, in v0.2.0): `get_packed_seq_params` passes
+`total_tokens`, from which `PackedSeqParams` derives `seq_idx` itself, and
+`tests/fast/backends/megatron_utils/test_packed_seq_params.py` checks the same
+`[0]*5 + [1]*2 + [2]*4 + [3]*5` case the patch's test did.
+The bug it fixed was found on Nemotron-3.5-Lightning (a smoke run: train vs
+rollout log-prob diff 0.08-0.12 and 3% of tokens outside the DPPO trust region,
+where Qwen3.5-4B shows 0.009).
+
+## Dropped on the v0.2.0 bump: miles-env-metrics.patch
+
+It averaged every numeric under `sample.metadata["env_metrics"]` over the full
+sample set into `rollout/env/*` (training) and `eval/<ds>/env/*` (evaluation)
+inside miles' own metrics. miles has hooks for this (the customization docs):
+`--custom-rollout-log-function-path` and
+`--custom-eval-rollout-log-function-path` get the samples, and their return
+value says whether miles' default logging is skipped. `miles_agent/env_metrics.py`
+logs the same names through them (`launcher.ENV_METRICS_ARGS`, on every recipe
+through `session_args`) and returns False, so miles' own metrics are unchanged;
+the env/* row is logged separately at the same step key. The producers did not
+change: gym_root's tool_call_agent counts policy_400_truncated and tool_errors
+into the /run response, `miles_agent/gym_bridge.py` forwards them and stamps
+run_transport_failed=1 on a /run transport failure (otherwise a silent 0.0
+reward), and the OPD hook adds its opd_* counters. The session-server v2 caveat
+moved with it (the module docstring). `tests/test_env_metrics.py` pins the
+miles lines the hooks rely on.
+
+## Dropped on the v0.2.0 bump: miles-session-text-parts.patch
+
+It flattened text-only OpenAI content-part lists (the form ProRL's OpenHands
+fork sends) into SGLang's space-joined string, in the forwarded body and in the
+messages both session versions render input_ids from: the TITO templates read
+string content only. The agents this repo runs send string content (the
+env_loop_agent episodes behind gym_bridge, mini-swe-agent under Harbor), and v0.2.0
+and upstream main still render the client's messages as sent, so the patch only
+mattered for a black-box agent that sends lists: such an agent has to flatten
+its content itself, or the patch comes back (its last version is in this
+directory's history, with `test_text_part_content_renders_as_sglang_string`).
+
+## Dropped on the v0.2.0 bump: miles-preempt-save.patch
+
+`--preempt-sentinel <path>` made both drivers stop at the earliest safe point
+on a preemption or time-limit signal: abort the rollout or eval in flight,
+save the last trained step, write `<path>.done`. `scripts/run_local.sh` now
+does it with miles' own `--save-trigger-sentinel` (docs/cluster.md, Contract C):
+on the job's sentinel it touches `<sentinel>.save`; miles saves at its next
+train step (synchronously) and removes the file; the entry then writes
+`<sentinel>.done` (`{"rollout_id": N}` from the checkpoint tracker), stops the
+driver's ray job (named through `MILES_SCRIPT_RAY_SUBMISSION_ID`) and the
+driver, and the wrapper requeues or exits as before. What changes: the rollout
+in flight is finished and trained on instead of aborted, so the save lands
+after the rest of that rollout and one train step; the signal's lead (600 s
+before a time limit, a preemption's GraceTime) must cover that, or the kill
+comes first and the run resumes from its last periodic save. The miles fast
+tests the patch brought (tests/fast/utils/test_preempt.py, the lock and
+train-actor tests) left the smoke list with it.
+
+## Not a patch: TE's attention window for FlashAttention 4 (the v0.2.0 image)
+
+The first train step under the v0.2.0 image died in the backward with `SM100
+backward with head_dim=256 does not support local attention`. Transformer Engine
+hands FlashAttention 4 its causal window `(-1, 0)`. Since flash-attn-4
+4.0.0b30, FA4 reads a mixed-sign pair as a literal band, so `(-1, 0)` is an
+empty local window. The forward is wrong at every head dim, and the head_dim 256
+backward (Qwen3.5's full-attention layers) refuses it. `--attention-backend
+auto` picks the same FA4 path, and TE's cuDNN path has no head_dim 256 backward
+for this shape (radixark/miles#4735).
+
+The fix is no patch: `miles_agent/te_fa4_window.py` is miles' Megatron init hook
+(`--custom-megatron-init-path`, `launcher.TE_FA4_WINDOW_ARGS`, on every
+training run). It rebinds TE's two FA4 entry points so that a negative window
+side reaches FA4 as `None`. This is the same mapping as the open upstream
+radixark/miles#4465 and TE's own fix (TransformerEngine#3540, backported as
+radixark/TransformerEngine 6d8b505, which this image's TE lacks). Drop the hook
+once the image's TE carries the backport.
 
 ## Dropped on the v0.1.2 bump: miles-qwen25-tito.patch
 
@@ -68,25 +150,6 @@ other half, `weight_version/retracted_sample_ratio` and
 with it: it was the fallback signal for when spans are missing, and both
 read ~0 on our runs (docs/agentic_rl_metrics.md).
 
-## miles-env-metrics.patch
-
-Environment-error counters as wandb metrics (applies cleanly, no upstream
-equivalent).
-`_compute_metrics_from_samples` means every numeric under
-`sample.metadata["env_metrics"]` over the full sample set into `env/*`
-(train `rollout/env/*` and, because eval passes samples too, per-dataset
-`eval/<ds>/env/*`). Producers live in this repo, not the pin:
-gym_root tool_call_agent counts policy_400_truncated + tool_errors
-(invalid tool args, plus any tool reply the resources server flags with
-the generic X-Env-Tool-Error header) into the /run response;
-miles_agent/gym_bridge.py forwards them and stamps
-run_transport_failed=1 on /run transport failure (previously a silent
-0.0 reward indistinguishable from a wrong answer).
-CAVEAT: verified on session-server v1 (metadata overlay driver-side,
-agentic_tool_call.py:129). v2's default postprocessor only extracts
-agent_metadata["reward"] — recheck the merge before relying on env/*
-under --use-session-server v2.
-
 ## miles-reward-key-none-safe.patch
 
 Dict-reward support fix (applies cleanly).
@@ -106,14 +169,14 @@ scale: passed smokes carried ~174 of them).
 Zero-weight checkpoint fix (ported by hand:
 the drivers now call `rollout_executor.save()` instead of
 `rollout_manager.save.remote()`, and upstream moved the eval-before-train
-block next to the old `save()`). v0.1.2 still has the bug: `--offload-train`
-still forces the backup off (arguments.py:3679), `wake_up()` only resumes
+block next to the old `save()`). v0.1.2 still had the bug: `--offload-train`
+still forced the backup off (its arguments.py:3679), `wake_up()` only resumes
 torch_memory_saver, `save_model()` saves the model as it is, and both
 `use_critic` branches still offload before the save gate. Upstream's opt-in
 `--rematerialize-param-from-master-weight` rebuilds the actor's params only
 (it asserts `num_critic_only_steps == 0`), so it does not cover this path.
 With --offload-train miles
-force-disables the param-buffer CPU backup (arguments.py:3679), so
+force-disables the param-buffer CPU backup (arguments.py:1645 in v0.2.0), so
 torch_memory_saver.pause() DISCARDS bf16 param contents and wake_up()
 remaps fresh zero pages; only the next train step's weights_backuper
 restore refills them. Both drivers' use_critic branches offloaded the
@@ -129,63 +192,15 @@ were recovered offline from the distributed optimizer's fp32 main params
 (an offline recovery script, validated bitwise on a good ckpt).
 Worth reporting upstream together with the finding below.
 
-## miles-session-text-parts.patch
-
-Text-only content-part lists for black-box agents.
-`flatten_text_part_messages` turns a text-only part list (the
-OpenAI list form ProRL's OpenHands fork sends) into SGLang's space-joined
-string. `resolve_request_args_by_config` applies it to the forwarded body
-with the other server rules, and both session versions apply it to the
-messages they match history against and render input_ids from: the TITO
-templates read string content only. Qwen3's template concatenates a system
-message's content as a string, so a list there fails the render, and other
-list content renders as ''. The first version of this patch flattened only
-the forwarded body; its test checked that body (the mock backend renders
-`messages`, not `input_ids`), so it passed while every OpenHands turn got a
-500 (a smoke run). The test now decodes the input_ids, for v1 and
-v2: `test_text_part_content_renders_as_sglang_string` in
-tests/fast/router/test_session_v1_v2_parity.py.
-
-Until the v0.1.2 bump this was `miles-session-client-view.patch`, whose
-other half kept the forced `logprobs` / `meta_info` out of client replies
-(LiteLLM 1.71 rejected SGLang's logprob entries). Upstream does
-that now: #3877 drops `meta_info` from client replies and #3716 sends
-`logprobs` only when the client asked, with the SessionRecord keeping both.
-
-## miles-preempt-save.patch
-
-Save and stop before a preemption or time-limit kill (no upstream
-equivalent: `--save-trigger-sentinel` only saves at the
-next step boundary and never stops a rollout). `--preempt-sentinel <path>`:
-a scheduler wrapper touches `<path>` on the preemption or time-limit signal
-(docs/cluster.md, Contract C); both drivers poll it every 2 s and stop at the
-earliest safe point:
-
-- In a rollout or eval: `RolloutExecutor.abort_rollout()` cancels the train
-  rollout coroutine, so no more prompts are drawn while the data source is
-  saved, and calls the agent abort hook. `InferenceController.halt_generation()`
-  then pauses every engine with `pause_generation(mode="abort")`: running
-  requests are aborted and new ones held, never resumed. That makes the
-  following `release_memory_occupation` safe; SGLang asserts the scheduler is
-  idle there, and env_loop_agent episodes keep calling the engines after
-  their client is gone (they run to completion on disconnect).
-- The last trained step is saved unless it is already on disk: inline when
-  the signal lands during a train step (the actor is resident); otherwise
-  the colocated engines offload, the actor wakes, and `save_model` restores
-  the trained weights from the host backup first (`_resident_weights_stale`),
-  because `--offload-train` wakes to fresh pages (see
-  miles-save-while-resident.patch).
-- `<path>.done` holds `{"rollout_id": N}`, the step the run is durable up to.
-  The wrapper then requeues (preemption) or exits (time limit), and the
-  resumed run `--load`s that checkpoint.
-
-Limits: the aborted rollout's prompts are skipped on resume (their draws are
-in the saved data-source state); a PPO critic is only saved inside its train
-step, so a stop there warns and reports the last periodic save; an eval in
-flight is dropped, so that point is missing from wandb. Tests:
-tests/fast/utils/test_preempt.py and `TestPreemptSentinel` in
-tests/fast/test_train.py and test_train_async.py (container only: train.py
-imports sglang).
+v0.2.0 port: the bug is still there (`--offload-train` still sets
+`disable_param_buffers_cpu_backup`, and both drivers' critic branches still
+offload before `save()` onloads). v0.2.0's `train.py` now saves the rollout
+state before the models ("persist data progress before model saving
+publishes the latest checkpoint", and `tests/fast/test_train.py` checks that
+order): the port keeps it by saving the rollout state when the save is decided,
+before the train step (it is stored per rollout id, so the state is the same as
+after the step), then each model inline. `train_async.py` keeps v0.2.0's order
+(models, then rollout state).
 
 ## miles-fp32-lm-head.patch
 
@@ -214,6 +229,17 @@ observed, never differentiated). Tests:
 tests/fast/backends/training_utils/loss/test_fp32_lm_head.py (log-probs,
 entropy and gradients equal fp32 autograd on the full logits).
 
+
+v0.2.0 port: the flag is declared in `miles/utils/args/configs/train.py`; the
+dispatch sits before v0.2.0's `--log-probs-backend` choice. The validator now
+reads `tensor_model_parallel_size` / `context_parallel_size` without a default
+and also refuses `--log-probs-backend fused`, a critic (the hook would replace
+its value head) and `--loss-type score_centering` (its `map_logit_rows` needs
+whole-vocabulary logit rows). Upstream main (after v0.2.0) has
+`--log-probs-backend fused_lm_head` on the same `output_processor` hook, but
+its tiles are the output layer's bf16 logits: it saves memory, not precision,
+so it does not replace this patch.
+
 ## miles-fp32-lm-head-hybrid.patch
 
 `--fp32-lm-head` for a model whose forward has no `output_processor` hook
@@ -230,26 +256,10 @@ before the logits do): Nemotron-H trains without its MTP layer
 (`MILES_NEMOTRONH_KEEP_MTP` unset). Tests: the `hidden_states_out` cases in
 tests/fast/backends/training_utils/loss/test_fp32_lm_head.py.
 
-## miles-mamba-packed-seq-idx.patch
-
-Packed sequences kept apart in Mamba layers (after
-miles-fp32-lm-head-hybrid.patch). Megatron's Mamba mixer separates the
-sequences of a packed (`thd`) micro-batch only through
-`PackedSeqParams.seq_idx`, each token's sequence index, which its fused conv +
-scan kernel restarts at; `PackedSeqParams` derives it only when given
-`total_tokens`, and miles' `get_packed_seq_params` gave neither. In a
-micro-batch of several samples every sample after the first so started from the
-previous one's conv and SSM states instead of zero (attention and MoE layers
-were unaffected). Found on Nemotron-3.5-Lightning (a smoke run: train vs
-rollout log-prob diff 0.08-0.12 and 3% of tokens outside the DPPO trust region,
-where Qwen3.5-4B shows 0.009). `get_packed_seq_params` now sets `seq_idx` from
-the packed boundaries, sized by the host's total so that building it does not
-sync the device. Tests: tests/fast/backends/megatron_utils/test_packed_seq_idx.py.
-
 ## miles-qwen3.5-2B-model-args.patch
 
-`scripts/models/qwen3.5-2B.py` (after miles-mamba-packed-seq-idx.patch). v0.1.2
-ships model-arg scripts for Qwen3.5
+`scripts/models/qwen3.5-2B.py` (after miles-fp32-lm-head-hybrid.patch). v0.2.0
+(like v0.1.2) ships model-arg scripts for Qwen3.5
 0.8B / 4B / 9B / 27B / 35B-A3B but not 2B, and `--megatron-model-type` is
 resolved only against the pin's scripts/models (model_args_utils.py), so a
 Qwen3.5-2B policy (the R2S paper's 2B students)
