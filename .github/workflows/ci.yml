@@ -80,7 +80,7 @@ jobs:
       - run: uv sync --locked --group test --group gym
       - run: uv run python -m pytest -q -p no:cacheprovider -rs tests
   patches-apply:
-    # the nine patches apply on the pinned miles commit (S6/R21); shallow fetch of the pin only
+    # the series applies on the pinned miles commit (S6/R21); shallow fetch of the pin only
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
