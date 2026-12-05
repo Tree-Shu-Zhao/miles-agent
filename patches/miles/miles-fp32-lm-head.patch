@@ -18,12 +18,12 @@ The entropy, when asked, is observed only (--entropy-coef 0). Megatron with
 TP 1 and CP 1.
 ---
  miles/backends/megatron_utils/model.py        |   6 +
- .../training_utils/loss/hub/fp32_lm_head.py   | 158 ++++++++++++++++++
+ .../training_utils/loss/hub/fp32_lm_head.py   | 159 ++++++++++++++++++
  .../loss/hub/logit_processors.py              |  59 +++++++
  miles/utils/args/configs/train.py             |  12 ++
  miles/utils/arguments.py                      |   4 +
- .../training_utils/loss/test_fp32_lm_head.py  | 112 +++++++++++++
- 6 files changed, 351 insertions(+)
+ .../training_utils/loss/test_fp32_lm_head.py  | 112 ++++++++++++
+ 6 files changed, 352 insertions(+)
  create mode 100644 miles/backends/training_utils/loss/hub/fp32_lm_head.py
  create mode 100644 tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 
@@ -67,10 +67,10 @@ index 17e6cdb0a..64e572f31 100644
                  **forward_kwargs, fp32_output=args.loss_type not in ("policy_loss", "sft_loss", "score_centering")
 diff --git a/miles/backends/training_utils/loss/hub/fp32_lm_head.py b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
 new file mode 100644
-index 000000000..d77d637b3
+index 000000000..0be9ecbe7
 --- /dev/null
 +++ b/miles/backends/training_utils/loss/hub/fp32_lm_head.py
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,159 @@
 +"""Trainer-side FP32 LM head (``--fp32-lm-head``).
 +
 +``--sglang-enable-fp32-lm-head`` makes the engines sample from fp32 logits, while Megatron's output layer rounds the
@@ -95,14 +95,15 @@ index 000000000..d77d637b3
 +
 +
 +def validate_fp32_lm_head_args(args) -> None:
-+    """What --fp32-lm-head needs (miles_validate_args). The sampling-support check reads the flags themselves:
-+    ``use_sampling_support_replay`` is derived from them later in miles_validate_args."""
++    """What --fp32-lm-head needs (miles_validate_args). The checks read the flags themselves, not what
++    miles_validate_args derives from them later (``use_sampling_support_replay``, ``use_critic``)."""
 +    assert args.train_backend == "megatron", "--fp32-lm-head is implemented for the Megatron backend"
 +    assert args.tensor_model_parallel_size == 1, "--fp32-lm-head needs TP 1"
 +    assert args.context_parallel_size == 1, "--fp32-lm-head needs CP 1"
 +    assert args.log_probs_backend == "torch", "--fp32-lm-head computes the log-probs itself: --log-probs-backend torch"
-+    # the hook replaces the output layer of every model the forward runs, a critic's value head included
-+    assert not args.use_critic, "--fp32-lm-head does not support a critic"
++    # the hook replaces the output layer of every model the forward runs, a critic's value head included (a critic:
++    # --advantage-estimator ppo, which use_critic is derived from)
++    assert args.advantage_estimator != "ppo", "--fp32-lm-head does not support a critic (--advantage-estimator ppo)"
 +    # score centering reads whole-vocabulary logit rows (ResponseLayout.map_logit_rows), which the hook never builds
 +    assert args.loss_type != "score_centering", "--fp32-lm-head does not support --loss-type score_centering"
 +    assert not args.true_on_policy_mode, "--fp32-lm-head and --true-on-policy-mode both own the log-probs"
@@ -360,7 +361,7 @@ index 3618a9dd5..68f988353 100644
              f"--use-session-server={args.use_session_server!r} is not a known session server "
 diff --git a/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 new file mode 100644
-index 000000000..43bc7bedc
+index 000000000..3ef630802
 --- /dev/null
 +++ b/tests/fast/backends/training_utils/loss/test_fp32_lm_head.py
 @@ -0,0 +1,112 @@
@@ -425,7 +426,7 @@ index 000000000..43bc7bedc
 +
 +
 +def _args(**overrides):
-+    # as miles_validate_args sees them: before use_sampling_support_replay is derived
++    # as miles_validate_args sees them: before use_sampling_support_replay and use_critic are derived (neither set)
 +    values = dict(
 +        train_backend="megatron",
 +        tensor_model_parallel_size=1,
@@ -435,13 +436,13 @@ index 000000000..43bc7bedc
 +        rollout_top_k=-1,
 +        entropy_coef=0.0,
 +        log_probs_backend="torch",
-+        use_critic=False,
++        advantage_estimator="grpo",
 +        loss_type="policy_loss",
 +    )
 +    return SimpleNamespace(**(values | overrides))
 +
 +
-+def test_validate_args_reads_the_sampling_flags_not_the_derived_replay_flag():
++def test_validate_args_reads_the_flags_not_the_derived_ones():
 +    fp32_lm_head.validate_fp32_lm_head_args(_args())
 +    for bad in (
 +        dict(rollout_top_p=0.95, rollout_top_k=20),
@@ -451,7 +452,7 @@ index 000000000..43bc7bedc
 +        dict(entropy_coef=0.01),
 +        dict(train_backend="fsdp"),
 +        dict(log_probs_backend="fused"),
-+        dict(use_critic=True),
++        dict(advantage_estimator="ppo"),
 +        dict(loss_type="score_centering"),
 +    ):
 +        with pytest.raises(AssertionError):

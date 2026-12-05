@@ -17,8 +17,8 @@ commits exist only in local working trees, so the live source is always
     # conflicts: git apply --3way <patch> then resolve + commit
 
 Verified 2026-12-04: on a fresh `v0.2.0` checkout this sequence applies with
-plain `git am` and gives tree `c461f6bc2d` (only the commit SHAs differ
-between checkouts; `10c9fda31a` without the last patch, `9916494a27` without
+plain `git am` and gives tree `32d7333607` (only the commit SHAs differ
+between checkouts; `5d0b0f9ba5` without the last patch, `b14a04f595` without
 the last two, `c1ff3ccad8` without the last three, `c983ea0703` without the
 last four). `patch_ids.txt` pins each patch's `git patch-id --stable`;
 `tests/test_miles_patches_applied.py` checks both the ids and the working tree.
@@ -234,7 +234,10 @@ v0.2.0 port: the flag is declared in `miles/utils/args/configs/train.py`; the
 dispatch sits before v0.2.0's `--log-probs-backend` choice. The validator now
 reads `tensor_model_parallel_size` / `context_parallel_size` without a default
 and also refuses `--log-probs-backend fused`, a critic (the hook would replace
-its value head) and `--loss-type score_centering` (its `map_logit_rows` needs
+its value head; checked on `--advantage-estimator ppo`, since miles derives
+`use_critic` later in miles_validate_args: reading `args.use_critic` raised
+AttributeError on every run, found by the tmax smoke on nsc-svg, 2026-12-04)
+and `--loss-type score_centering` (its `map_logit_rows` needs
 whole-vocabulary logit rows). Upstream main (after v0.2.0) has
 `--log-probs-backend fused_lm_head` on the same `output_processor` hook, but
 its tiles are the output layer's bf16 logits: it saves memory, not precision,
