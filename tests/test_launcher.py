@@ -658,7 +658,7 @@ def test_shared_science_flags_present(stubs):
             ("--num-gpus-per-node", "4"),
             ("--reward-key", "train"),
             ("--eval-reward-key", "env"),
-            ("--custom-agent-function-path", "miles_agent.gym_bridge.run"),
+            ("--custom-agent-function-path", "miles_agent.agent_bridge.run"),
             ("--custom-rm-path", "miles_agent.reward_routing.reward_func"),
             ("--custom-rollout-log-function-path", "miles_agent.env_metrics.log_rollout_data"),
             ("--custom-eval-rollout-log-function-path", "miles_agent.env_metrics.log_eval_rollout_data"),
@@ -1218,7 +1218,7 @@ def test_opd_generate_fn_switch(stubs):
     assert _flag(_run(stubs, "search_r1", algo="dapo"), "--custom-generate-function-path") == stock
     cap = _opd(stubs)
     assert _flag(cap, "--custom-generate-function-path") == opd
-    assert _flag(cap, "--custom-agent-function-path") == "miles_agent.gym_bridge.run"
+    assert _flag(cap, "--custom-agent-function-path") == "miles_agent.agent_bridge.run"
     assert _flag(cap, "--dynamic-sampling-filter-path") == stubs.runs["alfworld"].SPEC.filter_path
     assert _flag(_run(stubs, "webshop", opd_dump=True), "--custom-generate-function-path") == opd
     # session_args alone keeps the stock function: tmax calls it without one
@@ -1417,7 +1417,7 @@ def test_opd_preset_flags(stubs, recipe, capsys):
         assert _flag(cap, flag) == _flag(grpo, flag), flag
     env = cap["extra_env_vars"]
     assert env["REWARD_SHAPING_PATH"] == "miles_agent.opd.zero_shape" and "MILES_OPD_DUMP_DIR" not in env
-    assert env["NEMO_GYM_RUN_TIMEOUT"] == "1200" and env["PYTHONPATH"] == grpo["extra_env_vars"]["PYTHONPATH"]
+    assert env["AGENT_RUN_TIMEOUT"] == "1200" and env["PYTHONPATH"] == grpo["extra_env_vars"]["PYTHONPATH"]
     # thinking off is the preset's, whatever the family's template default: a Qwen3 hybrid raises no WARN
     capsys.readouterr()
     cap = _preset(stubs, recipe, teacher_url=TEACHER, model_name="Qwen3-8B")
@@ -1528,28 +1528,28 @@ def test_extra_env_vars(stubs, monkeypatch):
         assert env["PYTHONPATH"] == f"/root/Megatron-LM:{REPO / 'recipes' / recipe}:{REPO}:/opt/miles"
         assert env["REWARD_SHAPING_PATH"] == "reward.shape"
         assert env["WANDB_CONSOLE"] == "off"
-        assert env["NEMO_GYM_URL"] == stubs.runs[recipe].ScriptArgs().nemo_gym_url
+        assert env["AGENT_SERVER_URL"] == stubs.runs[recipe].ScriptArgs().agent_server_url
         assert "MILES_ROUTER_EXTERNAL_HOST" not in env
-    assert _run(stubs, "alfworld")["extra_env_vars"]["NEMO_GYM_RUN_TIMEOUT"] == "1200"
-    assert _run(stubs, "scienceworld")["extra_env_vars"]["NEMO_GYM_RUN_TIMEOUT"] == "1200"
-    assert _run(stubs, "webshop")["extra_env_vars"]["NEMO_GYM_RUN_TIMEOUT"] == "1200"
-    assert "NEMO_GYM_RUN_TIMEOUT" not in _run(stubs, "search_r1")["extra_env_vars"]
+    assert _run(stubs, "alfworld")["extra_env_vars"]["AGENT_RUN_TIMEOUT"] == "1200"
+    assert _run(stubs, "scienceworld")["extra_env_vars"]["AGENT_RUN_TIMEOUT"] == "1200"
+    assert _run(stubs, "webshop")["extra_env_vars"]["AGENT_RUN_TIMEOUT"] == "1200"
+    assert "AGENT_RUN_TIMEOUT" not in _run(stubs, "search_r1")["extra_env_vars"]
 
 
-def test_nemo_gym_url_defaults_to_the_local_agent_port(stubs, monkeypatch):
-    """NEMO_GYM_URL unset: the launcher and the bridge agree on the local agent server, http://127.0.0.1:8200
+def test_agent_server_url_defaults_to_the_local_agent_port(stubs, monkeypatch):
+    """AGENT_SERVER_URL unset: the launcher and the bridge agree on the local agent server, http://127.0.0.1:8200
     (the port start_gym.sh serves the agent on); set, both honour it (the bridge splits a comma list)."""
-    monkeypatch.delenv("NEMO_GYM_URL", raising=False)
-    from miles_agent import gym_bridge
+    monkeypatch.delenv("AGENT_SERVER_URL", raising=False)
+    from miles_agent import agent_bridge
 
-    assert stubs.runs["alfworld"].ScriptArgs().nemo_gym_url == "http://127.0.0.1:8200"
-    assert gym_bridge.agent_urls() == ["http://127.0.0.1:8200"]
-    assert _run(stubs, "alfworld")["extra_env_vars"]["NEMO_GYM_URL"] == "http://127.0.0.1:8200"
-    monkeypatch.setenv("NEMO_GYM_URL", "http://192.0.2.10:8200, http://192.0.2.11:8200/")
-    assert stubs.runs["alfworld"].ScriptArgs().nemo_gym_url == "http://192.0.2.10:8200, http://192.0.2.11:8200/"
-    assert gym_bridge.agent_urls() == ["http://192.0.2.10:8200", "http://192.0.2.11:8200"]
-    cap = _run(stubs, "alfworld", nemo_gym_url="http://192.0.2.12:8200")
-    assert cap["extra_env_vars"]["NEMO_GYM_URL"] == "http://192.0.2.12:8200"
+    assert stubs.runs["alfworld"].ScriptArgs().agent_server_url == "http://127.0.0.1:8200"
+    assert agent_bridge.agent_urls() == ["http://127.0.0.1:8200"]
+    assert _run(stubs, "alfworld")["extra_env_vars"]["AGENT_SERVER_URL"] == "http://127.0.0.1:8200"
+    monkeypatch.setenv("AGENT_SERVER_URL", "http://192.0.2.10:8200, http://192.0.2.11:8200/")
+    assert stubs.runs["alfworld"].ScriptArgs().agent_server_url == "http://192.0.2.10:8200, http://192.0.2.11:8200/"
+    assert agent_bridge.agent_urls() == ["http://192.0.2.10:8200", "http://192.0.2.11:8200"]
+    cap = _run(stubs, "alfworld", agent_server_url="http://192.0.2.12:8200")
+    assert cap["extra_env_vars"]["AGENT_SERVER_URL"] == "http://192.0.2.12:8200"
 
 
 def test_megatron_path_comes_from_the_environment(stubs, monkeypatch):
@@ -1713,7 +1713,7 @@ def test_tmax_recipe_is_tmaxs_science_on_the_launch_platform(stubs):
     assert _flag(cap, "--dynamic-sampling-filter-path") == stubs.launcher.NO_TRANSPORT_FAILURE_NONZERO_STD_FILTER
     assert (_flag(cap, "--seed"), _flag(cap, "--rollout-seed")) == ("42", "42") and "--rollout-shuffle" in tokens
     assert _flag(cap, "--save-interval") == "20" and "--eval-interval" not in tokens
-    assert cap["extra_env_vars"]["NEMO_GYM_RUN_TIMEOUT"] == "9000"
+    assert cap["extra_env_vars"]["AGENT_RUN_TIMEOUT"] == "9000"
     mod.execute(mod.ScriptArgs(run_tag="t", num_gpus_per_node=8, train_nodes=2, rollout_nodes=2))
     assert (_flag(CAPTURED, "--actor-num-nodes"), _flag(CAPTURED, "--rollout-num-gpus")) == ("2", "16")
     # rows in an order of their own (prepare.py rows --order): miles' shuffle off

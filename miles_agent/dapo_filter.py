@@ -10,7 +10,7 @@ rollout (true DAPO dynamic sampling), not recycled.
 Transport failures (check_no_aborted_no_transport_failure*): a gym /run that
 failed for infrastructure reasons - env engine worker crash/respawn/timeout,
 adapter 5xx, a gym-side exception of any kind - leaves the sample with
-metadata["env_metrics"]["run_transport_failed"] truthy (miles_agent.gym_bridge)
+metadata["env_metrics"]["run_transport_failed"] truthy (miles_agent.agent_bridge)
 and no env reward, so reward_routing scores it 0.0. That 0.0 is NOT environment
 feedback (the policy never received a verdict), so the whole group is dropped
 and re-sampled instead of training as a failed episode. Genuine env feedback -

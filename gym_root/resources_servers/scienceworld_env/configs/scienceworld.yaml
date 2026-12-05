@@ -40,7 +40,7 @@ scienceworld_env:
       env_spawn_timeout_s: 180.0
       # /reset waits for a free worker up to this long, then 503 (drop + resample).
       slot_wait_timeout_s: 600.0
-      # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in recipes/scienceworld/run.py).
+      # Must exceed AGENT_RUN_TIMEOUT (1200 s in recipes/scienceworld/run.py).
       session_ttl_s: 1800.0
       sweep_interval_s: 60.0
 

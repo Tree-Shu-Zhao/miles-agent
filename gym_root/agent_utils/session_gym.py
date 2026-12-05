@@ -58,7 +58,7 @@ class SessionGymConfig(BaseResourcesServerConfig):
     # Context safety: episodes must stay inside the model window.
     max_obs_chars: int = 2048
     max_admissible_commands: int = 60
-    # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in the recipes) so a live
+    # Must exceed AGENT_RUN_TIMEOUT (1200 s in the recipes) so a live
     # episode is never evicted mid-run.
     session_ttl_s: float = 1800.0
     # <= 0 disables the sweeper (unit tests).

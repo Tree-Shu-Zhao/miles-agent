@@ -17,7 +17,7 @@ WebShop training reward (10 iff perfect purchase).
                 + WEBSHOP_STEP_PENALTY     * step_count
 
 won / task_score / the counters ride in sample.metadata["env_metrics"]
-(env_loop_agent merged the terminal /step info; gym_bridge forwarded it).
+(env_loop_agent merged the terminal /step info; agent_bridge forwarded it).
 WEBSHOP_FORMAT_PENALTY defaults to 0.1: on the same canonical held-out 500,
 wstrain4 (0.1) beat wstrain3 (0) 0.820 vs 0.794 won and drove
 action_format_errors from ~9/episode to 0 by step ~40, where the unpenalized

@@ -19,7 +19,7 @@
 #     -- <driver args>         more driver flags, e.g. the --num-rollout an arm was trained with (the save-id bound)
 #     --dry-run                the entry's argv dry run: `DRY_RUN driver:` with the driver argv, nothing started
 #   Exactly one of --eval-load-tag / --eval-base. Every other knob is scripts/run_local.sh's (POLICY_MODEL, POLICY_HF,
-#   GYM_VENV_ROOT, NEMO_GYM_URL, the roots, local.env); the pass ends with RUN_INNER_PASS, printed by run_local.sh.
+#   GYM_VENV_ROOT, AGENT_SERVER_URL, the roots, local.env); the pass ends with RUN_INNER_PASS, printed by run_local.sh.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

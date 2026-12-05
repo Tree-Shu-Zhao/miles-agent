@@ -45,7 +45,7 @@ from miles_agent.tool_call_markup import hf_render_chat  # noqa: E402
 
 DEFAULT_PROMPT = "default"  # prompts/alfworld/default.py
 
-# Responses-form flat tool schema (same shape as wiki_search rows); gym_bridge
+# Responses-form flat tool schema (same shape as wiki_search rows); agent_bridge
 # moves metadata["tools"] into responses_create_params and the agents'
 # to_chat_tools() nests it for chat completions. The name must match the env
 # server's action_tool_name config (default "act").

@@ -205,7 +205,7 @@ flushed per row). Row v2 (`miles_agent/opd/dump.py`), the campaign's keys first,
     prompt messages, the reset observation, assistant messages with their tool calls, tool / user
     observations), tito_model, chat_template_kwargs
 
-The transcript rides `sample.metadata` for one hop (gym_bridge forwards the agent's messages only when
+The transcript rides `sample.metadata` for one hop (agent_bridge forwards the agent's messages only when
 `MILES_OPD_DUMP_DIR` is set) and is popped from every sample before anything else sees it; rows are written
 before scoring and carry no teacher log-probs. Stage A reads tokens / loss_mask / turns, stage B replays the
 transcript's assistant messages as a `scripted_prefix`, stage D splices into the prompt tokens: no stage

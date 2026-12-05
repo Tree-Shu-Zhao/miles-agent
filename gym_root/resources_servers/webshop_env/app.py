@@ -40,7 +40,7 @@ Row errors (no goal reference, an engine 400 for an unknown ``goal_id`` / bad
 engine client never retries a 4xx and the adapter's status/log line carries
 the engine's detail (which goal_id, which goals_digest), but downstream
 env_loop_agent raises on any non-2xx /reset, nemo-gym turns that into a /run
-500 and gym_bridge reports ``run_transport_failed`` = 1 exactly as for a
+500 and agent_bridge reports ``run_transport_failed`` = 1 exactly as for a
 wedged engine, so the group is dropped by the same filter and the wandb metric
 does not tell the two apart; the boot-time goals_digest gate is what keeps
 row errors from happening at all.
@@ -117,7 +117,7 @@ class WebshopResourcesServerConfig(SessionGymConfig):
     # outcome is the same 502 -> group dropped, only the log differs. Raise
     # this or lower --engine-call-timeout to restore the margin.
     engine_timeout_s: float = 240.0
-    # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in recipes/webshop/run.py) so a
+    # Must exceed AGENT_RUN_TIMEOUT (1200 s in recipes/webshop/run.py) so a
     # live episode is never evicted mid-run, and stay below the engine's
     # --session-ttl (2400 s) so the engine never evicts a session this adapter
     # still considers live.

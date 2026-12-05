@@ -79,7 +79,7 @@ class AlfworldResourcesServerConfig(SessionGymConfig):
     # pool would let a reset wave occupy every thread and starve in-flight
     # steps. CAVEAT (env_workers=0 only): serial loads mean a synchronized
     # wave of N resets drains in N * load_time and the tail /run can exceed
-    # NEMO_GYM_RUN_TIMEOUT for N in the hundreds — the exact livelock that
+    # AGENT_RUN_TIMEOUT for N in the hundreds — the exact livelock that
     # motivated env_workers (2026-08-31, 512-session waves).
     max_concurrency: int = 32
     # Env-hosting worker processes (see _worker.py). Loads parallelize
@@ -102,7 +102,7 @@ class AlfworldResourcesServerConfig(SessionGymConfig):
     # Max idle loaded envs parked for reuse, keyed by game_file (~5 MB each;
     # 128 ≈ 640 MB). 0 disables pooling: close paths run the real env.close().
     env_pool_size: int = 128
-    # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in recipes/alfworld) so a live
+    # Must exceed AGENT_RUN_TIMEOUT (1200 s in recipes/alfworld) so a live
     # episode is never evicted mid-run.
     session_ttl_s: float = 1800.0
     # <= 0 disables the sweeper (unit tests).

@@ -47,7 +47,7 @@ from typing import Any
 
 import httpx
 
-from miles_agent.gym_bridge import build_run_body, post_json
+from miles_agent.agent_bridge import build_run_body, post_json
 from miles_agent.r2s import common, select
 
 MARKER = "TAKEOVER_DONE"
@@ -125,7 +125,7 @@ def terminal_key_of(vote_key: str, done: bool, last_obs: str, commands: list[str
 def run_body(
     state: Mapping[str, Any], teacher_url: str, teacher_model: str, request_kwargs: dict[str, Any]
 ) -> dict[str, Any]:
-    """The /run body of one takeover: gym_bridge.build_run_body over the row's own prompt, sampling and
+    """The /run body of one takeover: agent_bridge.build_run_body over the row's own prompt, sampling and
     metadata (tools, game_file, max_episode_steps, ... ride to /reset and /step as in training), the teacher
     as the per-request policy (policy_base_url <teacher>/v1, its served model name, the key sglang ignores)
     and the student's turns before the divergence turn as the scripted prefix (D5)."""
@@ -293,7 +293,7 @@ def summarize(rows: list[dict[str, Any]], states_total: int, args: argparse.Name
 
 
 async def _run(gym_url: str, body: dict[str, Any], timeout_s: float) -> dict[str, Any] | str:
-    """POST <gym>/run the way gym_bridge.run does (post_json retries transport errors, wait_for bounds the
+    """POST <gym>/run the way agent_bridge.run does (post_json retries transport errors, wait_for bounds the
     whole episode); the failure's name when the takeover never came back (REF :281-288)."""
     try:
         return await asyncio.wait_for(post_json(f"{gym_url}/run", body), timeout=timeout_s)

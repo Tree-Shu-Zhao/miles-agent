@@ -111,7 +111,7 @@ def episode_messages(row: dict[str, Any], transcript: list[dict[str, Any]] | Non
     /run reply, checked against the same prompt)."""
     messages = transcript if transcript is not None else row.get("transcript")
     prompt = row.get("prompt")
-    n_prompt = 1 if isinstance(prompt, str) else len(prompt or [])  # gym_bridge.build_run_body's bare string
+    n_prompt = 1 if isinstance(prompt, str) else len(prompt or [])  # agent_bridge.build_run_body's bare string
     return list(messages or [])[n_prompt:]
 
 

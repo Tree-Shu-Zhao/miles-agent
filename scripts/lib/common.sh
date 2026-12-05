@@ -40,6 +40,7 @@
 #                                     entries when set and non-empty, else `nvidia-smi -L | grep -c '^GPU'`; 0 is
 #                                     printed, never a FATAL (the caller decides)
 #   contract_check                    CONTRACT_VERSION unset = local mode (silent); a major other than 1 -> FATAL
+#                                     (and NEMO_GYM_URL set -> FATAL: renamed AGENT_SERVER_URL)
 #   scienceworld_java_home            prints the JDK the ScienceWorld worker JVMs run on, the ONE order every caller
 #                                     (scripts/lib/gym_ladder.sh, scripts/fetch_data.sh, scripts/build_gym_venvs.sh)
 #                                     shares: SCIENCEWORLD_JAVA_HOME, SCIW_JAVA_HOME, JAVA_HOME, then $TOOLS_DIR/jdk-17
@@ -58,7 +59,7 @@
 #                                     <url>` gets a 2xx; bails out with the log's tail as soon as <pid> is gone
 #   port_precheck <ports...> [-- <urls...>]
 #                                     a-b ranges expanded; the port of every URL after `--` is skipped (those
-#                                     holders are ours: RETRIEVER_URL NEMO_GYM_URL WEBSHOP_ENGINE_BASE_URL
+#                                     holders are ours: RETRIEVER_URL AGENT_SERVER_URL WEBSHOP_ENGINE_BASE_URL
 #                                     TEACHER_URL); one `ss -tln`; a holder -> FATAL naming it (never a kill);
 #                                     no ss on PATH -> a WARN, return 0
 #   port_warn_check <ports...>        the session ports (7100-7131) right before the driver: `ss -tan` per port,
@@ -170,6 +171,9 @@ measure_gpus() {
 }
 
 contract_check() {
+  # renamed 2026-12-04 (AGENT_SERVER_URL): a wrapper or local.env still setting the old name would leave the agent
+  # URL unset and every episode at the default 127.0.0.1:8200
+  [ -z "${NEMO_GYM_URL:-}" ] || fatal "NEMO_GYM_URL is set: it was renamed AGENT_SERVER_URL (update the wrapper or local.env)"
   local v=${CONTRACT_VERSION:-}
   [ -n "$v" ] || return 0
   [ "${v%%.*}" = 1 ] || fatal "unsupported CONTRACT_VERSION $v (this entry speaks 1)"
@@ -234,7 +238,7 @@ port_expand() {  # "6100 7100-7131 8200" -> one port per line
 
 # A fixed port held by someone else on a shared machine: say who, before anything starts. Nothing is ever
 # killed here (a stale-process sweep is a job wrapper's business, with the wrapper's knowledge of ownership).
-port_precheck() {  # <ports...> [-- <urls...>] (a URL may be a comma list: NEMO_GYM_URL's agent servers)
+port_precheck() {  # <ports...> [-- <urls...>] (a URL may be a comma list: AGENT_SERVER_URL's agent servers)
   local ports='' skip='' p u list host_port listing line
   local -a urls
   while [ $# -gt 0 ]; do

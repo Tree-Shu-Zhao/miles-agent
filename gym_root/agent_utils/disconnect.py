@@ -6,7 +6,7 @@ cancelled and the cancellation cascades down the agent -> env server chain.
 Our servers release env sessions, pool envs, sandbox slots and run records in
 best-effort ``/close`` calls and ``except Exception`` cleanup that a
 cancellation (a ``BaseException``) skips, so a caller that gives up — the
-gym_bridge ``NEMO_GYM_RUN_TIMEOUT`` — would leak them until the TTL sweeper,
+agent_bridge ``AGENT_RUN_TIMEOUT`` — would leak them until the TTL sweeper,
 or for good. Servers that list this mixin keep the pre-0.7.0 behaviour: a
 request runs to completion after its client is gone.
 """

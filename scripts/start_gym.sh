@@ -9,7 +9,7 @@
 #       GYM_VENV_ROOT (prebuilt venvs; unset = `uv run` from 3rdparty/Gym), NEMO_GYM_PORT (8200), POLICY_MODEL /
 #       POLICY_HF, MILES_AGENT_{MODELS,DATA,RESULTS} and local.env (scripts/lib/common.sh); search_r1 needs
 #       RETRIEVER_URL; every other knob is documented in gym_ladder.sh. Further +key=value words are extra gym
-#       overrides (word-split: no spaces in a value). tmax starts no gym (NEMO_GYM_URL names its agent server).
+#       overrides (word-split: no spaces in a value). tmax starts no gym (AGENT_SERVER_URL names its agent server).
 #   scripts/start_gym.sh [<gym args> ...]
 #       The legacy form (no recipe): wiki_search + tool_call_agent by default; GYM_CONFIG (absolute path — gym runs
 #       from 3rdparty/Gym) swaps the server set and every argument goes to `gym env start`, e.g.
@@ -60,7 +60,7 @@ fi
 RUN_TAG=${RUN_TAG:-gym}
 run_dirs "$RUN_TAG"
 recipe_vars "$recipe"
-[ -n "$GYMCFG" ] || fatal "RECIPE=$recipe starts no gym here: NEMO_GYM_URL=${NEMO_GYM_URL:-} names its external agent server"
+[ -n "$GYMCFG" ] || fatal "RECIPE=$recipe starts no gym here: AGENT_SERVER_URL=${AGENT_SERVER_URL:-} names its external agent server"
 for a in "$@"; do append_override "$a"; done
 render_env_yaml
 "$RECIPE_PRE_GYM"

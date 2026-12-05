@@ -128,7 +128,7 @@ TOOLBOX = ("dirname", "basename", "awk", "seq", "tr", "grep", "cut", "sort", "un
 # run a file in every fake
 STRIP_EXACT = {
     "MODELS_DIR", "DATA_DIR", "RESULTS_DIR", "RUNS_DIR", "TOOLS_DIR", "GYM_VENV_ROOT", "CONTRACT_VERSION",
-    "SYNC_DIR", "CUDA_VISIBLE_DEVICES", "NEMO_GYM_URL", "NEMO_GYM_PORT", "RETRIEVER_URL", "JAVA_HOME", "DRY_RUN",
+    "SYNC_DIR", "CUDA_VISIBLE_DEVICES", "AGENT_SERVER_URL", "NEMO_GYM_PORT", "RETRIEVER_URL", "JAVA_HOME", "DRY_RUN",
     "PROJECT_PORTS", "JOB_ID", "NODE_RANK", "NNODES", "HEAD_IP", "NODE_IP", "GPUS_PER_NODE", "RECIPE", "RUN_TAG",
     "TOPOLOGY", "MODE", "RUN_SCRIPT", "EXTRA_ARGS", "PROMPT", "SRC_MOUNT", "MY_IP", "ALFWORLD_DATA",
     "WIKI_SEARCH_DATA", "SESSION_SERVER_EXTERNAL_HOST", "TRAIN_NODES", "ROLLOUT_NODES", "EVAL_PROMPT_DATA",
@@ -202,7 +202,7 @@ argv = sys.argv[1:]
 log_path = Path(os.environ["SCRIPT_TEST_LOG"])
 log_dir = log_path.parent
 state_path = Path(os.environ.get("SCRIPT_TEST_STATE") or (log_dir / "state.json"))
-ENV_KEYS = ("CUDA_VISIBLE_DEVICES", "MILES_EXPECT_GPUS", "MILES_GCS", "NEMO_GYM_URL", "PYTHONPATH", "MASTER_ADDR",
+ENV_KEYS = ("CUDA_VISIBLE_DEVICES", "MILES_EXPECT_GPUS", "MILES_GCS", "AGENT_SERVER_URL", "PYTHONPATH", "MASTER_ADDR",
             "MILES_SCRIPT_EXTERNAL_RAY", "NEMO_GYM_EXTRA_ROOTS", "RAY_TMPDIR", "UV_OFFLINE", "JAVA_HOME",
             "ALFWORLD_DATA", "RETRIEVER_URL", "WEBSHOP_HOME", "RUN_DATA_DIR", "SYNC_DIR", "PREEMPT_SENTINEL",
             "WANDB_API_KEY", "WANDB_ENABLE", "MILES_PROBE_URL", "RAY_ENABLE_UV_RUN_RUNTIME_ENV", "HOME", "HARBOR_PACK_ROOT",
@@ -833,7 +833,7 @@ def test_local_env_example_documents_every_public_knob(tmp_path):
     expected = {
         "MILES_AGENT_MODELS", "MILES_AGENT_DATA", "MILES_AGENT_RESULTS", "GYM_VENV_ROOT", "POLICY_MODEL", "POLICY_HF",
         "MEGATRON_PATH", "MILES_ROOT", "RETRIEVER_URL", "WEBSHOP_HOME", "ALFWORLD_DATA", "WIKI_SEARCH_DATA",
-        "SCIENCEWORLD_JAR", "JAVA_HOME", "SCIENCEWORLD_ENV_WORKERS", "NEMO_GYM_URL", "NEMO_GYM_PORT",
+        "SCIENCEWORLD_JAR", "JAVA_HOME", "SCIENCEWORLD_ENV_WORKERS", "AGENT_SERVER_URL", "NEMO_GYM_PORT",
         "WEBSHOP_SERVER_PORT", "TEACHER_MODEL", "TEACHER_HF", "TEACHER_URL", "HARBOR_ENVIRONMENT_IMPORT_PATH",
         "HARBOR_PACK_ROOT", "SERVE_REQUIRE_TOOL_CALL", "HF_MODEL_ARGS", "HF_MODEL_NAME", "WEBSHOP_GOALS_DIGEST",
         "WANDB_API_KEY", "WANDB_ENTITY", "WANDB_ENABLE", "HF_TOKEN", "RECIPE", "TOPOLOGY", "RUN_TAG", "RUN_SCRIPT",
@@ -928,6 +928,15 @@ def test_contract_check_refuses_an_unknown_major(tmp_path):
     assert rc == 1 and out == "FATAL: unsupported CONTRACT_VERSION 2 (this entry speaks 1)\n"
 
 
+def test_contract_check_refuses_the_old_agent_url_name(tmp_path):
+    _fakes(tmp_path)
+    snippet = f". {COMMON}; contract_check; echo OK"
+    base = dict(LOCAL_ENV="/dev/null", CONTRACT_VERSION="1")
+    assert _bash(snippet, _env(tmp_path, AGENT_SERVER_URL="http://h:8200", **base)) == (0, "OK\n")
+    rc, out = _bash(snippet, _env(tmp_path, NEMO_GYM_URL="http://h:8200", **base))
+    assert rc == 1 and out.startswith("FATAL: NEMO_GYM_URL is set: it was renamed AGENT_SERVER_URL")
+
+
 def test_dry_run_helpers_quote_the_argv_and_grade_the_depth(tmp_path):
     _fakes(tmp_path)
     base = dict(LOCAL_ENV="/dev/null")
@@ -1013,7 +1022,7 @@ def test_port_precheck_names_the_holder_and_never_kills(tmp_path):
     assert rc == 0 and "CLEAR" in out and "FATAL" not in out
     rc, out = _bash(f". {COMMON}; port_precheck 6100 8265; echo NOT_REACHED", _env(tmp_path, **base))
     assert rc == 1 and "FATAL: port :6100 is already held:" in out
-    # a comma list (NEMO_GYM_URL's trial servers): each URL's port is ours
+    # a comma list (AGENT_SERVER_URL's trial servers): each URL's port is ours
     _fakes(tmp_path, state={"ss": ["LISTEN 0 128 127.0.0.1:8200 0.0.0.0:*", "LISTEN 0 128 127.0.0.1:6100 0.0.0.0:*"]})
     rc, out = _bash(f". {COMMON}; port_precheck 6100 8200 -- http://127.0.0.1:8201,http://127.0.0.1:8200,"
                     "http://127.0.0.1:6100; echo CLEAR", _env(tmp_path, **base))
@@ -1522,24 +1531,24 @@ def test_tmax_ladder_needs_a_preset_gym_url(tmp_path):
     m = roots["MILES_AGENT_MODELS"]
     rc, out = _ladder("run_dirs t1; recipe_vars tmax; echo NOT_REACHED",
                       _env(tmp_path, RUN_TAG="t1", PROMPT_DATA="/p.jsonl", **roots))
-    assert rc == 1 and "FATAL: RECIPE=tmax needs NEMO_GYM_URL=http://<env host>:8200" in out
+    assert rc == 1 and "FATAL: RECIPE=tmax needs AGENT_SERVER_URL=http://<env host>:8200" in out
     assert "NOT_REACHED" not in out
     rc, out = _ladder("run_dirs t1; recipe_vars tmax; echo NOT_REACHED",
-                      _env(tmp_path, RUN_TAG="t1", NEMO_GYM_URL="http://192.0.2.7:8200", **roots))
+                      _env(tmp_path, RUN_TAG="t1", AGENT_SERVER_URL="http://192.0.2.7:8200", **roots))
     assert rc == 1 and "FATAL: RECIPE=tmax needs PROMPT_DATA=<rows.jsonl>" in out and "NOT_REACHED" not in out
-    base = dict(roots, RUN_TAG="t1", PROMPT_DATA="/p.jsonl", NEMO_GYM_URL="http://192.0.2.7:8200")
+    base = dict(roots, RUN_TAG="t1", PROMPT_DATA="/p.jsonl", AGENT_SERVER_URL="http://192.0.2.7:8200")
     rc, out = _ladder(f"run_dirs t1; recipe_vars tmax; {LADDER_ECHO}", _env(tmp_path, **base))
     assert rc == 0, out
     # (the string carries a blank where an optional part is empty: it is word-split by the driver line)
     assert "PD=/p.jsonl ED= CFG= APO= X=[] DDA=[--prompt-data /p.jsonl] RRA=[" in out
     assert f"PM=Qwen3.5-4B PH={m}/Qwen3.5-4B TD={m}/torch_dist_v5 F=:/:/:/:" in out
     rra = shlex.split(re.search(r"RRA=\[(.*?)\]", out).group(1))
-    assert rra == ["--run-tag", "t1", "--nemo-gym-url", "http://192.0.2.7:8200"]
+    assert rra == ["--run-tag", "t1", "--agent-server-url", "http://192.0.2.7:8200"]
     rc, out = _ladder(f"run_dirs t1; recipe_vars tmax; {LADDER_ECHO}",
                       _env(tmp_path, EVAL_PROMPT_DATA="/e.jsonl", SESSION_SERVER_EXTERNAL_HOST="192.0.2.9", **base))
     assert rc == 0, out
     rra = shlex.split(re.search(r"RRA=\[(.*?)\]", out).group(1))
-    assert rra == ["--run-tag", "t1", "--eval-prompt-data", "/e.jsonl", "--nemo-gym-url", "http://192.0.2.7:8200",
+    assert rra == ["--run-tag", "t1", "--eval-prompt-data", "/e.jsonl", "--agent-server-url", "http://192.0.2.7:8200",
                    "--session-server-external-host", "192.0.2.9"]
     assert "tmax" not in rra  # run.py adds the `tmax` name itself: `--eval-prompt-data tmax <path>`
     # fully_async: the node split run_local.sh checked (run.py's own defaults are 1 + 3)
@@ -1555,7 +1564,7 @@ def test_tmax_ladder_needs_a_preset_gym_url(tmp_path):
     assert rc == 0 and "GYM_VENV_PROBE_OK mode=no_gym\nOK" in out and _calls(env) == [], out
     # start_gym.sh refuses to start a gym for it
     rc, out = _run_script("scripts/start_gym.sh", "--dry-run", "tmax", env=_env(tmp_path, **base))
-    assert rc == 1 and "FATAL: RECIPE=tmax starts no gym here: NEMO_GYM_URL=http://192.0.2.7:8200" in out, out
+    assert rc == 1 and "FATAL: RECIPE=tmax starts no gym here: AGENT_SERVER_URL=http://192.0.2.7:8200" in out, out
 
 
 def test_prepare_data_functions_build_and_gate_the_rows(tmp_path):
@@ -1656,8 +1665,8 @@ def test_gym_start_and_wait_boots_the_fake_gym_and_prints_gym_up(tmp_path):
     readyz, openapi = "http://127.0.0.1:8100/readyz", "http://127.0.0.1:8200/openapi.json"
     _fakes(tmp_path, state={"curl": {readyz: "200", openapi: ["000", "200"]}, "sleep_cap_s": 0.3})
     env = _env(tmp_path, RUN_TAG="T", **roots)
-    rc, out = _ladder('run_dirs T; recipe_vars alfworld; gym_start_and_wait; echo "URL=$NEMO_GYM_URL LOG=$GYM_LOG"; '
-                      "sh -c 'echo CHILD=$NEMO_GYM_URL'", env)
+    rc, out = _ladder('run_dirs T; recipe_vars alfworld; gym_start_and_wait; echo "URL=$AGENT_SERVER_URL LOG=$GYM_LOG"; '
+                      "sh -c 'echo CHILD=$AGENT_SERVER_URL'", env)
     assert rc == 0, out
     log = f"{roots['MILES_AGENT_RESULTS']}/runs/T_gym_4242.log"
     assert f"GYM_UP agent=http://127.0.0.1:8200\nURL=http://127.0.0.1:8200 LOG={log}\nCHILD=http://127.0.0.1:8200" in out
@@ -1955,19 +1964,19 @@ def test_run_local_dry_run_prints_the_argv_per_recipe(tmp_path):
     assert _dry(out, "probe") == ["/r/gym_venvs/responses_api_agents/env_loop_agent/.venv/bin/python", "-c",
                                   "import agent_utils.chat_dialect, nemo_gym"]
     assert _dry_env(out)["UV_OFFLINE"] == "1"
-    # tmax: an external agent server (NEMO_GYM_URL): no gym line, no data prep, the recipe's own flags
-    env = _env(tmp_path, NEMO_GYM_URL="http://192.0.2.7:8200", PROMPT_DATA="/p.jsonl", **roots)
+    # tmax: an external agent server (AGENT_SERVER_URL): no gym line, no data prep, the recipe's own flags
+    env = _env(tmp_path, AGENT_SERVER_URL="http://192.0.2.7:8200", PROMPT_DATA="/p.jsonl", **roots)
     rc, out = _entry(tmp_path, "--dry-run", "--recipe", "tmax", "--run-tag", "T", env=env)
     assert rc == 0, out
     assert "DRY_RUN gym:" not in out and "DRY_RUN prepare:" not in out and "this run starts no gym" in out
     assert _dry(out, "driver") == ["python3", "run.py", "--topology", "colocated_1n", "--num-nodes", "1",
                                    "--num-gpus-per-node", "2", "--base-dir", f"{m}/torch_dist_v5", "--model-name",
                                    "Qwen3.5-4B", "--hf-checkpoint", hf, "--ref-load", f"{m}/torch_dist_v5/Qwen3.5-4B_torch_dist",
-                                   "--save-dir", f"{r}/T/", "--prompt-data", "/p.jsonl", "--run-tag", "T", "--nemo-gym-url",
+                                   "--save-dir", f"{r}/T/", "--prompt-data", "/p.jsonl", "--run-tag", "T", "--agent-server-url",
                                    "http://192.0.2.7:8200", "--save-trigger-sentinel", f"{r}/T/stop.save"]
     # fully_async on 2 nodes: the split reaches the driver (1 training node, the rest rollout)
     rc, out = _entry(tmp_path, "--dry-run", "--recipe", "tmax", "--run-tag", "T",
-                     env=_env(tmp_path, TOPOLOGY="fully_async", NNODES="2", **{**roots, "NEMO_GYM_URL": "http://192.0.2.7:8200",
+                     env=_env(tmp_path, TOPOLOGY="fully_async", NNODES="2", **{**roots, "AGENT_SERVER_URL": "http://192.0.2.7:8200",
                                                                                  "PROMPT_DATA": "/p.jsonl"}))
     assert rc == 0, out
     argv = _dry(out, "driver")
@@ -2105,7 +2114,7 @@ def test_run_local_end_to_end_with_fakes_passes(tmp_path):
     assert _pid_gone(tmp_path / "gym.pid")
     (run,) = _driver_calls(env)
     assert run["argv"] == _driver_argv(roots)[1:] and run["cwd"] == f"{REPO}/recipes/alfworld"
-    assert run["env"]["NEMO_GYM_URL"] == "http://127.0.0.1:8200" and run["env"]["MASTER_ADDR"] == "192.0.2.10"
+    assert run["env"]["AGENT_SERVER_URL"] == "http://127.0.0.1:8200" and run["env"]["MASTER_ADDR"] == "192.0.2.10"
     assert run["env"]["MILES_SCRIPT_EXTERNAL_RAY"] == "1" and run["env"]["PREEMPT_SENTINEL"] == f"{r}/T/stop"
     assert run["env"]["SYNC_DIR"] == f"{r}/T/sync" and run["env"]["ALFWORLD_DATA"] == f"{d}/alfworld"
     # the order on the fake python: the pin check, the data prep (its rows gate passed), then the driver
@@ -3758,7 +3767,7 @@ def test_harbor_trial_server_config_carries_sandbox_kwargs_only_with_a_provider(
 def test_harbor_trial_server_serves_announces_and_stops(tmp_path):
     """The real run with fakes: the config written under the work dir (its home/ tasks/ trials/ made), the server
     started from there with its log beside it, the /health wait, `HARBOR_TRIAL_SERVER_UP url=http://<host>:<port> ...`
-    with the /health answer and the server's TRIAL_SERVER_TASKS line (D5: the marker kept), NEMO_GYM_URL exported for
+    with the /health answer and the server's TRIAL_SERVER_TASKS line (D5: the marker kept), AGENT_SERVER_URL exported for
     what follows; a TERM stops the server (the fake's pid is gone: the builtin kill did it) and exits 0; --selftest
     runs the old job's probe after the up line and its verdict is the exit status (PASS: 0; FAIL: a FATAL, 1), the
     server stopped either way; a server that dies at boot is a FATAL with its log, exit 1."""
@@ -3817,7 +3826,7 @@ def test_harbor_trial_server_serves_announces_and_stops(tmp_path):
     assert out.count("HARBOR_SELFTEST_ANSWER ") == 3 and out.rstrip().endswith("HARBOR_SELFTEST_PASS 3 of 3 answered a reward in 1 s")
     assert _pid_gone(server_pid) and "FATAL" not in out
     probe, = [c for c in _calls(env, "python3") if c["argv"][:2] == ["-", url]]
-    assert probe["argv"] == ["-", url, "3", str(work / "trial_server.yaml")] and probe["env"]["NEMO_GYM_URL"] == url
+    assert probe["argv"] == ["-", url, "3", str(work / "trial_server.yaml")] and probe["env"]["AGENT_SERVER_URL"] == url
     rc, out, lines, env = up_then({**state, "selftest_rc": 1}, "--selftest", "2", term=False)
     assert rc == 1, out
     assert "HARBOR_SELFTEST_FAIL 0 of 2" in out and out.rstrip().endswith("FATAL: the selftest failed (HARBOR_SELFTEST_FAIL above, rc=1)")
@@ -4214,7 +4223,7 @@ def test_slurm_example_has_only_the_portable_headers(tmp_path):
         if name not in ("NODE_RANK", "NODE_IP", "GPUS_PER_NODE", "CACHE_DIR", "HF_HOME", "HF_HUB_OFFLINE",
                         "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE", "NO_EGRESS", "NODE_LOCAL", "TMPDIR",
                         "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR", "TRITON_PTXAS_PATH", "STAGE_DIR", "STAGE_SHA",
-                        "INFRA_SHA", "WANDB_API_KEY", "HF_TOKEN", "NEMO_GYM_URL", "TEACHER_URL", "RETRIEVER_URL",
+                        "INFRA_SHA", "WANDB_API_KEY", "HF_TOKEN", "AGENT_SERVER_URL", "TEACHER_URL", "RETRIEVER_URL",
                         "GYM_VENV_ROOT", "ENTRY", "SESSION_SERVER_EXTERNAL_HOST", "SANDBOX_TRANSPORT"):
             assert re.search(rf"\b{name}=", text), name  # the names the smallest wrapper must set
     for path in sorted(SCRIPTS.rglob("*.sh")):

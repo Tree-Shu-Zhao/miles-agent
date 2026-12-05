@@ -16,25 +16,25 @@ REPO = Path(__file__).resolve().parent.parent
 
 def test_agent_function_signature():
     """Miles' agentic_tool_call.generate calls the agent function with keyword
-    args (base_url=, prompt=, request_kwargs=, metadata=) — gym_bridge.run
+    args (base_url=, prompt=, request_kwargs=, metadata=) — agent_bridge.run
     must accept exactly that surface."""
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
-    params = inspect.signature(gym_bridge.run).parameters
+    params = inspect.signature(agent_bridge.run).parameters
     for kw in ("base_url", "prompt", "request_kwargs", "metadata"):
-        assert kw in params, f"gym_bridge.run lost parameter {kw!r}"
+        assert kw in params, f"agent_bridge.run lost parameter {kw!r}"
     assert any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()), (
-        "gym_bridge.run must absorb future keyword args (**kwargs)"
+        "agent_bridge.run must absorb future keyword args (**kwargs)"
     )
-    assert inspect.iscoroutinefunction(gym_bridge.run)
+    assert inspect.iscoroutinefunction(agent_bridge.run)
 
 
 def test_agent_abort_hook_signature():
     """miles.utils.misc.call_agent_abort_hook awaits ``<agent module>.abort(args)``."""
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
-    assert inspect.iscoroutinefunction(gym_bridge.abort)
-    assert list(inspect.signature(gym_bridge.abort).parameters) == ["args"]
+    assert inspect.iscoroutinefunction(agent_bridge.abort)
+    assert list(inspect.signature(agent_bridge.abort).parameters) == ["args"]
 
 
 def test_miles_agentic_generate_exists():
@@ -187,14 +187,14 @@ def test_agent_function_body_validates_against_gym_schema():
     pytest.importorskip("nemo_gym", reason="nemo-gym not importable here (uv sync --group gym)")
     import json
 
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
     example = REPO / "gym_root" / "resources_servers" / "wiki_search" / "data" / "example.jsonl"
     if not example.is_file():
         pytest.skip("example.jsonl not present (ships via src tar, not git)")
     row = json.loads(example.read_text().splitlines()[0])
     params = row["responses_create_params"]
-    body = gym_bridge.build_run_body(
+    body = agent_bridge.build_run_body(
         "http://trainer:30000/sessions/abc",
         params["input"],
         {"temperature": 1.0, "max_tokens": 512, "top_p": None},
@@ -363,7 +363,7 @@ def test_env_loop_agent_body_validates_against_gym_schema():
     extras (game_file, max_episode_steps) surviving as model_extra — that is
     how they reach the resources server's /reset."""
     pytest.importorskip("nemo_gym", reason="nemo-gym not importable here (uv sync --group gym)")
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
     act_tool = {
         "type": "function",
@@ -377,7 +377,7 @@ def test_env_loop_agent_body_validates_against_gym_schema():
         },
         "strict": True,
     }
-    body = gym_bridge.build_run_body(
+    body = agent_bridge.build_run_body(
         "http://trainer:30000/sessions/abc",
         [{"role": "system", "content": "You are an agent."}],
         {"temperature": 1.0, "max_tokens": 512, "top_p": None},
@@ -411,7 +411,7 @@ def test_alfworld_example_rows_validate():
     if not example.is_file():
         pytest.skip("example.jsonl not present (ships via src tar, not git)")
 
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
     mod = _load_env_loop_agent_module()
     for line in example.read_text().splitlines():
@@ -420,7 +420,7 @@ def test_alfworld_example_rows_validate():
         # carry them in metadata — reconstruct the miles shape here.
         metadata = {k: v for k, v in row.items() if k != "responses_create_params"}
         metadata["tools"] = row["responses_create_params"].get("tools") or []
-        body = gym_bridge.build_run_body(
+        body = agent_bridge.build_run_body(
             "http://trainer:30000/sessions/abc", row["responses_create_params"]["input"], {}, metadata
         )
         validated = mod.EnvLoopAgentRunRequest.model_validate(body)
@@ -436,7 +436,7 @@ def test_scienceworld_example_rows_validate():
     import json
 
     example = REPO / "gym_root" / "resources_servers" / "scienceworld_env" / "data" / "example.jsonl"
-    from miles_agent import gym_bridge
+    from miles_agent import agent_bridge
 
     mod = _load_env_loop_agent_module()
     rows = example.read_text().splitlines()
@@ -445,7 +445,7 @@ def test_scienceworld_example_rows_validate():
         row = json.loads(line)
         metadata = {k: v for k, v in row.items() if k != "responses_create_params"}
         metadata["tools"] = row["responses_create_params"].get("tools") or []
-        body = gym_bridge.build_run_body(
+        body = agent_bridge.build_run_body(
             "http://trainer:30000/sessions/abc", row["responses_create_params"]["input"], {}, metadata
         )
         validated = mod.EnvLoopAgentRunRequest.model_validate(body)

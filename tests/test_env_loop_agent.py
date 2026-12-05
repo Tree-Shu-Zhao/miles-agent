@@ -380,7 +380,7 @@ async def test_last_observation_is_the_observation_after_the_final_action(monkey
     result = await _make_agent(mod, env).run(request=None, body=_make_body(mod))
 
     # The terminal step's observation, which the policy never saw; a string,
-    # so gym_bridge's numeric env_metrics filter keeps it out of wandb env/*.
+    # so agent_bridge's numeric env_metrics filter keeps it out of wandb env/*.
     assert result["last_observation"] == STEP_WON["observation"]
     # An episode the policy never stepped (400 on its first call) reports the
     # reset observation.
@@ -481,7 +481,7 @@ async def test_scripted_prefix_reports_replay_faults(monkeypatch):
 async def test_run_response_carries_the_structured_transcript_and_terminated(monkeypatch):
     """The /run response returns the chat transcript as the agent built it - the prompt messages, the reset
     observation, the replayed scripted turns and the policy's assistant messages verbatim (tool calls as the engine's
-    parser returned them), each followed by its observation - and the Gymnasium ``terminated`` flag. gym_bridge
+    parser returned them), each followed by its observation - and the Gymnasium ``terminated`` flag. agent_bridge
     forwards the transcript for the R2S pilot dump under MILES_OPD_DUMP_DIR; the takeover stage reads both."""
     mod = _load_module()
     env = FakeEnvServer([STEP_MID, STEP_MID, STEP_WON])

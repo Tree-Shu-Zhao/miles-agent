@@ -116,7 +116,7 @@ the first three are also `run_local.sh` flags); the ALFWorld, ScienceWorld and W
 
 ```
 miles-agent/
-├── miles_agent/     # launcher, gym_bridge, rewards, filters, tool-call markup; opd/ distillation, r2s/ teacher repair
+├── miles_agent/     # launcher, agent_bridge, rewards, filters, tool-call markup; opd/ distillation, r2s/ teacher repair
 ├── gym_root/        # the NeMo Gym side: resources_servers/, responses_api_agents/, agent_utils/, miles_harbor/
 ├── env_servers/     # webshop/: the WebShop engine tier (vendored WebShop)
 ├── recipes/         # alfworld, scienceworld, webshop, search_r1, tmax

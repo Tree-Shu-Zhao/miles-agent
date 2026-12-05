@@ -16,7 +16,7 @@
 #                             spaces): scienceworld's jar / JDK / workers, webshop's engine URL / rendering / feedback,
 #                             search_r1's retriever_base_url=$RETRIEVER_URL (the config file is never edited)
 #   DRIVER_DATA_ARGS          `--prompt-data P --eval-data E` (tmax: `--prompt-data P`)
-#   RECIPE_RUN_ARGS           tmax only: `--run-tag --eval-prompt-data --nemo-gym-url --session-server-external-host`
+#   RECIPE_RUN_ARGS           tmax only: `--run-tag --eval-prompt-data --agent-server-url --session-server-external-host`
 #                             (TOPOLOGY=fully_async: `--train-nodes --rollout-nodes` too)
 #   RECIPE_PREPARE_DATA       function: build + validate the data files
 #   RECIPE_PROBE              function: import-probe the prebuilt gym venvs it will start (`:` without GYM_VENV_ROOT)
@@ -35,7 +35,7 @@
 #                             (WEBSHOP_SERVER_PORT 6200 and every other WEBSHOP_* knob stay overridable there)
 #   WIKI_SEARCH_DATA          $MILES_AGENT_DATA/wiki_search (scripts/fetch_data.sh search_r1 writes it)
 #   RETRIEVER_URL             search_r1: required, the external retriever (http://<host>:<port>)
-#   NEMO_GYM_URL              tmax: required, the external agent server (the run starts no gym)
+#   AGENT_SERVER_URL              tmax: required, the external agent server (the run starts no gym)
 # prepare_data_<env>          the data builders (DRY_RUN prints `DRY_RUN prepare: <argv>`)
 # venv_probe_gate             GYM_VENV_PROBE_OK after RECIPE_PROBE + the relay probe under $GYM_VENV_ROOT/gym_venvs/;
 #                             `GYM_VENV_PROBE_OK mode=uv_run` without a root (nothing to probe: `uv run` resolves),
@@ -49,7 +49,7 @@
 #                             endpoint (every /run carries its own policy_base_url); skipped under --dry-run
 # gym_start_and_wait          the background start (log $RUNS_DIR/<RUN_TAG>_gym_<JOB_ID>.log, GYM_PID = the gym
 #                             process itself, killed by the cleanup trap), the /readyz + /openapi.json gate (84 x 5 s),
-#                             `GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT`, export NEMO_GYM_URL; under --dry-run
+#                             `GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT`, export AGENT_SERVER_URL; under --dry-run
 #                             `DRY_RUN gym: <argv>`, `DRY_RUN env: KEY=VALUE` lines and `DRY_RUN cwd: <dir>` only
 # pre_ray_search_r1           the retriever probe against $RETRIEVER_URL/retrieve, RETRIEVER_BRIDGE_OK
 # pre_gym_webshop             the engine server, its boot gate, the protocol and goal-set gates, WEBSHOP_ENGINE_UP
@@ -177,9 +177,9 @@ recipe_vars() {  # <recipe>
       RECIPE_PRE_GYM=pre_gym_search_r1
       ;;
     tmax)
-      # No gym ladder: the agent server is external (NEMO_GYM_URL), the rows come from recipes/tmax/prepare.py, and
+      # No gym ladder: the agent server is external (AGENT_SERVER_URL), the rows come from recipes/tmax/prepare.py, and
       # recipes/tmax/run.py takes the run tag and the URLs itself (it is not on BaseScriptArgs yet).
-      [ -n "${NEMO_GYM_URL:-}" ] || fatal "RECIPE=tmax needs NEMO_GYM_URL=http://<env host>:8200: the agent server is external (this run starts no gym)"
+      [ -n "${AGENT_SERVER_URL:-}" ] || fatal "RECIPE=tmax needs AGENT_SERVER_URL=http://<env host>:8200: the agent server is external (this run starts no gym)"
       [ -n "${PROMPT_DATA:-}" ] || fatal "RECIPE=tmax needs PROMPT_DATA=<rows.jsonl> (recipes/tmax/prepare.py writes them)"
       [ -n "${RUN_TAG:-}" ] || fatal "RECIPE=tmax needs RUN_TAG"
       EVAL_DATA=""
@@ -190,7 +190,7 @@ recipe_vars() {  # <recipe>
       RECIPE_PRE_RAY=:
       RECIPE_PRE_GYM=:
       # EVAL_PROMPT_DATA is a PATH: run.py renders `--eval-prompt-data tmax <path>` and adds the `tmax` name itself
-      RECIPE_RUN_ARGS="--run-tag $RUN_TAG ${EVAL_PROMPT_DATA:+--eval-prompt-data $EVAL_PROMPT_DATA} --nemo-gym-url $NEMO_GYM_URL ${SESSION_SERVER_EXTERNAL_HOST:+--session-server-external-host $SESSION_SERVER_EXTERNAL_HOST}"
+      RECIPE_RUN_ARGS="--run-tag $RUN_TAG ${EVAL_PROMPT_DATA:+--eval-prompt-data $EVAL_PROMPT_DATA} --agent-server-url $AGENT_SERVER_URL ${SESSION_SERVER_EXTERNAL_HOST:+--session-server-external-host $SESSION_SERVER_EXTERNAL_HOST}"
       # fully_async: the node split run_local.sh checked against NNODES; run.py has its own defaults (1 + 3) otherwise
       [ "${TOPOLOGY:-}" != fully_async ] \
         || RECIPE_RUN_ARGS="$RECIPE_RUN_ARGS --train-nodes ${TRAIN_NODES:?} --rollout-nodes ${ROLLOUT_NODES:?}"
@@ -609,5 +609,5 @@ EOF
   wait_http_ready "http://127.0.0.1:$NEMO_GYM_PORT/openapi.json" "$GYM_PID" "$GYM_LOG" 84 5 gym_all_bound \
     || { echo "FATAL: gym servers failed to boot"; exit 1; }
   echo "GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT"
-  export NEMO_GYM_URL=http://127.0.0.1:$NEMO_GYM_PORT
+  export AGENT_SERVER_URL=http://127.0.0.1:$NEMO_GYM_PORT
 }

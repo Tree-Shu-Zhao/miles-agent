@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/harbor_trial_server.sh — the Harbor trial server of a run's rollouts (miles_harbor.trial_server): each POST
 # /run is one Harbor trial of the row's task, its agent pointed at the rollout's session server, its reward the answer;
-# what NEMO_GYM_URL points at for the coding / terminal recipes (miles_agent.gym_bridge is the client). It announces
+# what AGENT_SERVER_URL points at for the coding / terminal recipes (miles_agent.agent_bridge is the client). It announces
 # itself on stdout and stays in the foreground:
 #   HARBOR_TRIAL_SERVER_CONFIG <json>      the config it serves (task_names counted; not with --config)
 #   HARBOR_TRIAL_SERVER_UP url=http://<host>:<port> <the /health answer> <the server's TRIAL_SERVER_TASKS line>
@@ -237,13 +237,13 @@ if [ "$ok" != 1 ]; then
   tail -30 "$LOG"
   exit 1
 fi
-export NEMO_GYM_URL=$URL
-echo "HARBOR_TRIAL_SERVER_UP url=$NEMO_GYM_URL $("$CURL" -s -m 10 --noproxy '*' "$URL/health") $(grep -m1 '^TRIAL_SERVER_TASKS' "$LOG" || true)"
+export AGENT_SERVER_URL=$URL
+echo "HARBOR_TRIAL_SERVER_UP url=$AGENT_SERVER_URL $("$CURL" -s -m 10 --noproxy '*' "$URL/health") $(grep -m1 '^TRIAL_SERVER_TASKS' "$LOG" || true)"
 
 # ---- --selftest <n>: the probe of the old sandbox job, its tasks the config's; its verdict is the exit status ----
 if [ "$SELFTEST" != 0 ]; then
   rc=0
-  "$TS_PYTHON" - "$NEMO_GYM_URL" "$SELFTEST" "$CONFIG" <<'PY' || rc=$?
+  "$TS_PYTHON" - "$AGENT_SERVER_URL" "$SELFTEST" "$CONFIG" <<'PY' || rc=$?
 import asyncio, http.server, json, sys, threading, time
 import httpx, yaml
 url, n, config = sys.argv[1], int(sys.argv[2]), sys.argv[3]

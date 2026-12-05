@@ -37,7 +37,7 @@ alfworld_env:
       # 256 lets a full wave's 8-samples-per-game reuse survive eviction
       # churn (64 unique games x 8 samples per 512-session wave).
       env_pool_size: 256
-      # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in recipes/alfworld/run.py).
+      # Must exceed AGENT_RUN_TIMEOUT (1200 s in recipes/alfworld/run.py).
       session_ttl_s: 1800.0
       sweep_interval_s: 60.0
 

@@ -43,4 +43,4 @@ def test_yaml_matches_server_config_fields():
     known = set(ScienceworldResourcesServerConfig.model_fields)
     unknown = {k for k in block if k not in known and k not in {"entrypoint", "domain", "verified", "description"}}
     assert not unknown, unknown
-    assert block["session_ttl_s"] > 1200, "must exceed NEMO_GYM_RUN_TIMEOUT"
+    assert block["session_ttl_s"] > 1200, "must exceed AGENT_RUN_TIMEOUT"

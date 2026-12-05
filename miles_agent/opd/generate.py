@@ -2,7 +2,7 @@
 --custom-generate-function-path).
 
 Wraps miles' agentic episode (agentic_tool_call.generate: the TITO session trace of one
-env_loop_agent /run through gym_bridge.run) and, on TRAINING samples only,
+env_loop_agent /run through agent_bridge.run) and, on TRAINING samples only,
   1. segments the merged token stream into turns at the model's call marker and records the
      deliberation metrics (metadata["env_metrics"]["opd_*"] -> wandb rollout/env/opd_*),
   2. appends the episode to the R2S pilot dump when MILES_OPD_DUMP_DIR is set
@@ -13,7 +13,7 @@ env_loop_agent /run through gym_bridge.run) and, on TRAINING samples only,
 TRUNCATED samples train in miles and are scored like COMPLETED ones; a non-aborted sample
 with no response is neither scored nor aborted (an empty teacher list keeps miles' length
 checks happy). Evaluation samples pass through untouched. The structured transcript
-gym_bridge forwards under the dump env var rides sample.metadata for this one hop and is
+agent_bridge forwards under the dump env var rides sample.metadata for this one hop and is
 popped from every sample, eval included, before anything else sees it.
 """
 
@@ -26,7 +26,7 @@ from miles.rollout.base_types import GenerateFnInput, GenerateFnOutput
 from miles.rollout.generate_hub import agentic_tool_call
 from miles.utils.types import Sample
 
-from miles_agent import gym_bridge, tool_call_markup
+from miles_agent import agent_bridge, tool_call_markup
 from miles_agent.opd import dump, teacher_scoring, turns
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 async def generate(input: GenerateFnInput) -> GenerateFnOutput:
     output = await agentic_tool_call.generate(input)
     samples = output.samples if isinstance(output.samples, list) else [output.samples]
-    transcripts = [sample.metadata.pop(gym_bridge.TRANSCRIPT_KEY, None) for sample in samples]
+    transcripts = [sample.metadata.pop(agent_bridge.TRANSCRIPT_KEY, None) for sample in samples]
     if input.evaluation:
         return output
     for sample, transcript in zip(samples, transcripts, strict=True):

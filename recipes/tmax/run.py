@@ -66,8 +66,8 @@ The launch platform (checkpoint conversion, cleanup, checkpoints with resume and
 servers and router, the engines' parser, the actors' environment, the submission) is miles_agent.launcher's, shared
 with every recipe; this module holds TMax's science.
 
-Usage (bash scripts/run_local.sh --recipe tmax ... with NEMO_GYM_URL set to the trial server(s); the driver flags:
-    NEMO_GYM_URL=http://<env host>:8200 python run.py --run-tag tmax1 --topology fully_async --train-nodes 1 \\
+Usage (bash scripts/run_local.sh --recipe tmax ... with AGENT_SERVER_URL set to the trial server(s); the driver flags:
+    AGENT_SERVER_URL=http://<env host>:8200 python run.py --run-tag tmax1 --topology fully_async --train-nodes 1 \\
         --rollout-nodes 3 --num-gpus-per-node 8 --base-dir $MILES_AGENT_MODELS/torch_dist_v5 \\
         --hf-checkpoint $MILES_AGENT_MODELS/Qwen3.5-4B --ref-load $MILES_AGENT_MODELS/torch_dist_v5/Qwen3.5-4B_torch_dist \\
         --save-dir $MILES_AGENT_RESULTS/tmax1/ --prompt-data $MILES_AGENT_DATA/harbor/tmax_rows/train.jsonl \\
@@ -114,7 +114,7 @@ class ScriptArgs(LaunchArgs):
     rollout_nodes: int = 3
     eval_only: bool = False
     run_tag: str = ""  # wandb group; one RUN_TAG per run
-    # NEMO_GYM_RUN_TIMEOUT: a backstop over one /run (the trial server bounds the agent and the trial)
+    # AGENT_RUN_TIMEOUT: a backstop over one /run (the trial server bounds the agent and the trial)
     run_timeout_s: int = 9000
     # TMax's thinking: on, every turn's kept in the session's tokens
     chat_template_kwargs: str = '{"enable_thinking": true}'
@@ -312,7 +312,7 @@ def execute(args: ScriptArgs):
         raise ValueError("--eval-only needs --eval-interval > 0")
     if args.eval_interval > 0 and not args.eval_prompt_data:
         raise ValueError("--eval-interval needs --eval-prompt-data")
-    env = {"NEMO_GYM_RUN_TIMEOUT": str(args.run_timeout_s)}
+    env = {"AGENT_RUN_TIMEOUT": str(args.run_timeout_s)}
     launcher.launch(args, SPEC, build_train_args(args), extra_env_vars=env)
 
 

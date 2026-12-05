@@ -51,7 +51,7 @@ webshop_env:
       # (--small); with --full raise this or lower --engine-call-timeout. The
       # outcome is the same 502 -> group dropped either way.
       engine_timeout_s: 240.0
-      # Coupling rule: NEMO_GYM_RUN_TIMEOUT (1200 s, recipes/webshop/run.py)
+      # Coupling rule: AGENT_RUN_TIMEOUT (1200 s, recipes/webshop/run.py)
       # < this adapter TTL < engine --session-ttl (2400 s): a live episode is
       # never evicted mid-run, and the engine never evicts a session this
       # adapter still considers live.

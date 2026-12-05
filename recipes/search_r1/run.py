@@ -21,7 +21,7 @@ miles_agent/launcher.py for the drain/staleness semantics of each arm.
 
 Prerequisites:
 - A NeMo Gym deployment serving wiki_search + tool_call_agent
-  (scripts/start_gym.sh); point NEMO_GYM_URL at the tool_call_agent server.
+  (scripts/start_gym.sh); point AGENT_SERVER_URL at the tool_call_agent server.
 - The wiki_search resources server needs a reachable FlashRAG-style retriever
   (its configs/wiki_search.yaml retriever_base_url).
 - The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
@@ -33,7 +33,7 @@ Prerequisites:
   that order) - the per-source slices below index into it.
 
 Usage:
-    NEMO_GYM_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
+    AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
     python run.py --topology async_3n         # expects external ray, 3 nodes
     python run.py --topology fully_async_3n   # expects external ray, 3 nodes
     python run.py --mode debug_rollout_only
@@ -85,7 +85,7 @@ SPEC = RecipeSpec(
         ("bamboogle", "@[768:893]"),
     ),
     # Shaping coefficients arrive via job env (REWARD_FORMAT_COEF/...),
-    # default 0. Wiki episodes are a few short turns: gym_bridge's 600 s /run
+    # default 0. Wiki episodes are a few short turns: agent_bridge's 600 s /run
     # default holds.
 )
 

@@ -1031,7 +1031,7 @@ class FakeGym:
 
 
 def test_takeover_body_uses_scripted_prefix_and_teacher_endpoint():
-    """The /run body is gym_bridge.build_run_body over the row's own prompt, metadata and sampling, the teacher
+    """The /run body is agent_bridge.build_run_body over the row's own prompt, metadata and sampling, the teacher
     server as the per-request policy (policy_base_url <teacher>/v1, its served model name, api key EMPTY) and the
     student's turns before the divergence turn as the scripted prefix (D5); nothing of the row beyond its metadata
     rides along, the one-shot prompt's demonstration turns stay prompt, and --teacher-url is a base URL."""

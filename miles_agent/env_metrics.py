@@ -3,7 +3,7 @@ miles' own rollout and eval metrics (launcher.ENV_METRICS_ARGS: miles' --custom-
 --custom-eval-rollout-log-function-path; both return False, so miles' default logging still runs after them).
 
 Producers fill sample.metadata["env_metrics"] with numbers. In this repo:
-  - gym_bridge forwards the agent's counters (gym_root's tool_call_agent: policy_400_truncated, tool_errors) and
+  - agent_bridge forwards the agent's counters (gym_root's tool_call_agent: policy_400_truncated, tool_errors) and
     sets run_transport_failed=1 when the /run call itself failed. Without that counter, a failed call would be
     a silent 0.0 reward that looks like a wrong answer.
   - the OPD generate hook adds its opd_* turn and teacher-scoring metrics.

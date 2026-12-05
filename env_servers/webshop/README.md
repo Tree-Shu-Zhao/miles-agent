@@ -44,7 +44,7 @@ knob moves both ends.
 | `WEBSHOP_SERVER_HOST` / `WEBSHOP_SERVER_PORT` | `--host` / `--port` | `127.0.0.1` / `6200` | loopback; sub-9000 |
 | `WEBSHOP_ENGINE_WORKERS` | `--engine-workers` | `8` | `0` = one shared engine behind a lock |
 | `WEBSHOP_ENGINE_CALL_TIMEOUT` | `--engine-call-timeout` | `120` | adapter `engine_timeout_s` 240 > this + respawn margin while a replacement engine boots within ~115 s (`--small`; `--full` may need `engine_timeout_s` raised). A ReadTimeout is still 502 -> group dropped; see `docs/webshop_integration.md` |
-| `WEBSHOP_ENGINE_SESSION_TTL` | `--session-ttl` | `2400` | > adapter `session_ttl_s` 1800 > `NEMO_GYM_RUN_TIMEOUT` 1200 |
+| `WEBSHOP_ENGINE_SESSION_TTL` | `--session-ttl` | `2400` | > adapter `session_ttl_s` 1800 > `AGENT_RUN_TIMEOUT` 1200 |
 | `WEBSHOP_FULL` | `--full` / `--small` | `0` | must match the index `setup.sh` built |
 | `WEBSHOP_VENDOR` / `WEBSHOP_DATA_DIR` | `--vendored-path` / `--data-dir` | `$WEBSHOP_HOME/webshop` / `.../data` | |
 | — | `--max-concurrency` / `--sweep-interval` | `256` / `60` | pass extra args through `launch_engine.sh` |

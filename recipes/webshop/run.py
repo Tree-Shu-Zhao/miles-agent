@@ -40,7 +40,7 @@ miles_agent/launcher.py for the drain/staleness semantics of each arm.
 Prerequisites:
 - A NeMo Gym deployment serving webshop_env + env_loop_agent
   (the training entry under RECIPE=webshop starts it and the py3.10
-  engine server); point NEMO_GYM_URL at the env_loop_agent server.
+  engine server); point AGENT_SERVER_URL at the env_loop_agent server.
 - The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
   engines' tool-call parser) follows --model-name (miles_agent/launcher.py
   MODEL_FAMILIES; default Qwen3.5-4B).
@@ -55,7 +55,7 @@ Prerequisites:
   equals the dataset's, so a run can never silently score other questions.
 
 Usage:
-    NEMO_GYM_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
+    AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
     # the training entry: RECIPE=webshop selects this recipe dir
     #   RECIPE=webshop scripts/run_local.sh --run-tag <tag> [--topology ...]
 """

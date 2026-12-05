@@ -19,7 +19,7 @@ miles_agent/launcher.py for the drain/staleness semantics of each arm.
 
 Prerequisites:
 - A NeMo Gym deployment serving alfworld_env + env_loop_agent
-  (scripts/start_gym.sh); point NEMO_GYM_URL at the env_loop_agent server.
+  (scripts/start_gym.sh); point AGENT_SERVER_URL at the env_loop_agent server.
   The alfworld_env server resolves metadata.game_file under its own
   $ALFWORLD_DATA - no retriever or other external service is needed.
 - The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
@@ -32,7 +32,7 @@ Prerequisites:
   below index into it.
 
 Usage:
-    NEMO_GYM_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
+    AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
     python run.py --topology async_3n         # expects external ray, 3 nodes
     python run.py --topology fully_async_3n   # expects external ray, 3 nodes
     python run.py --mode debug_rollout_only

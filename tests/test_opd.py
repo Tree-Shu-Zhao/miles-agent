@@ -25,7 +25,7 @@ import aiohttp
 import pytest
 from test_tool_call_markup import ACT_FLAT, FakeTokenizer, tito_stub  # noqa: F401  (the fixture joins this module)
 
-from miles_agent import gym_bridge
+from miles_agent import agent_bridge
 from miles_agent.opd import dump, turns, zero_shape
 
 REPO = Path(__file__).resolve().parent.parent
@@ -324,7 +324,7 @@ def _sample(hook, *, index=1, status="completed", tokens=None, response_length=N
         "session_server_id": "1.2.3.4:7100",
     }
     if transcript is not None:
-        metadata[gym_bridge.TRANSCRIPT_KEY] = transcript
+        metadata[agent_bridge.TRANSCRIPT_KEY] = transcript
     full = tokens is None
     return hook.Sample(
         index=index,
@@ -544,17 +544,17 @@ async def test_generate_skips_eval_and_pops_transcript(hook, monkeypatch, teache
     input = _input(hook, sample, evaluation=True)
     out = await hook.generate.generate(input)
     assert seen == [input] and out.samples is sample
-    assert gym_bridge.TRANSCRIPT_KEY not in sample.metadata
+    assert agent_bridge.TRANSCRIPT_KEY not in sample.metadata
     assert sample.teacher_log_probs is None and teacher.calls == [] and _rows(dump_dir) == []
     assert sample.metadata["env_metrics"] == {"won": 1.0} and sample.status is hook.Sample.Status.COMPLETED
     # a training call pops it from every sample of a list output too, before the dump rows are built
     a, b = _sample(hook, index=1, transcript=TRANSCRIPT), _sample(hook, index=2, transcript=TRANSCRIPT)
     _drive(hook, monkeypatch, [a, b])
     assert (await hook.generate.generate(_input(hook, a))).samples == [a, b]
-    assert all(gym_bridge.TRANSCRIPT_KEY not in s.metadata for s in (a, b))
+    assert all(agent_bridge.TRANSCRIPT_KEY not in s.metadata for s in (a, b))
     rows = _rows(dump_dir)
     assert [r["index"] for r in rows] == [1, 2] and [r["transcript"] for r in rows] == [TRANSCRIPT, TRANSCRIPT]
-    assert all(gym_bridge.TRANSCRIPT_KEY not in r["metadata"] for r in rows)
+    assert all(agent_bridge.TRANSCRIPT_KEY not in r["metadata"] for r in rows)
 
 
 async def test_generate_scores_truncated_but_not_aborted_or_empty(hook, monkeypatch, teacher):
@@ -664,8 +664,8 @@ def test_generate_add_arguments_composes_the_inner_flags(hook):
     function's flags (--custom-agent-function-path is one of them) plus the scoring knobs at the campaign values."""
     parser = argparse.ArgumentParser()
     hook.generate.generate.add_arguments(parser)
-    args = parser.parse_args(["--custom-agent-function-path", "miles_agent.gym_bridge.run"])
-    assert args.custom_agent_function_path == "miles_agent.gym_bridge.run" and args.max_seq_len is None
+    args = parser.parse_args(["--custom-agent-function-path", "miles_agent.agent_bridge.run"])
+    assert args.custom_agent_function_path == "miles_agent.agent_bridge.run" and args.max_seq_len is None
     assert (args.opd_score_concurrency, args.opd_score_timeout_s, args.opd_score_attempts) == (32, 900.0, 4)
     assert parser.parse_args(["--opd-score-timeout-s", "30", "--opd-score-attempts", "1"]).opd_score_timeout_s == 30.0
 
@@ -703,7 +703,7 @@ def test_marker_id_derives_from_the_launch_template_once(hook, monkeypatch, temp
     hook.generate._marker_id.cache_clear()
 
 
-# ---------------------------------------------------------------- dump row, zero_shape, gym_bridge
+# ---------------------------------------------------------------- dump row, zero_shape, agent_bridge
 
 
 def test_dump_row_v2_keys(dump_dir):
@@ -727,7 +727,7 @@ def test_dump_row_v2_keys(dump_dir):
             "agent_metrics": {"total_tool_time": 0.1},
             "session_server_id": "x",
             "session_server_instance_id": 2,
-            gym_bridge.TRANSCRIPT_KEY: TRANSCRIPT,
+            agent_bridge.TRANSCRIPT_KEY: TRANSCRIPT,
             "opaque": object(),
         },
     )
@@ -784,7 +784,7 @@ def test_zero_shape_zeroes_train_but_not_env(miles_surface, monkeypatch):
     ]
 
 
-async def test_gym_bridge_forwards_transcript_only_under_dump_env(monkeypatch, tmp_path):
+async def test_agent_bridge_forwards_transcript_only_under_dump_env(monkeypatch, tmp_path):
     response = {
         "reward": 1.0,
         "won": 1.0,
@@ -797,16 +797,16 @@ async def test_gym_bridge_forwards_transcript_only_under_dump_env(monkeypatch, t
     async def fake_post(url, payload):
         return dict(response)
 
-    monkeypatch.setattr(gym_bridge, "post_json", fake_post)
+    monkeypatch.setattr(agent_bridge, "post_json", fake_post)
     monkeypatch.delenv("MILES_OPD_DUMP_DIR", raising=False)
     metadata = {"tools": [ACT_FLAT], "game_file": "g"}
-    plain = await gym_bridge.run("http://session:1", PROMPT, {}, metadata)
-    assert gym_bridge.TRANSCRIPT_KEY not in plain and plain["reward"] == 1.0
+    plain = await agent_bridge.run("http://session:1", PROMPT, {}, metadata)
+    assert agent_bridge.TRANSCRIPT_KEY not in plain and plain["reward"] == 1.0
     # strings and lists are not counters
     assert plain["env_metrics"] == {"won": 1.0, "turns": 2.0, "run_transport_failed": 0.0}
     monkeypatch.setenv("MILES_OPD_DUMP_DIR", str(tmp_path))
-    dumped = await gym_bridge.run("http://session:1", PROMPT, {}, metadata)
-    assert dumped[gym_bridge.TRANSCRIPT_KEY] == TRANSCRIPT and dumped["env_metrics"] == plain["env_metrics"]
+    dumped = await agent_bridge.run("http://session:1", PROMPT, {}, metadata)
+    assert dumped[agent_bridge.TRANSCRIPT_KEY] == TRANSCRIPT and dumped["env_metrics"] == plain["env_metrics"]
     assert dumped["agent_metrics"] == {"total_tool_time": 0.5}
     del response["messages"]  # an agent without a transcript (tool_call_agent) forwards none
-    assert gym_bridge.TRANSCRIPT_KEY not in await gym_bridge.run("http://session:1", PROMPT, {}, metadata)
+    assert agent_bridge.TRANSCRIPT_KEY not in await agent_bridge.run("http://session:1", PROMPT, {}, metadata)

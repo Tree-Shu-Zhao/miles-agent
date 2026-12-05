@@ -93,7 +93,7 @@ A run and its services use fixed ports and hand each other `http://127.0.0.1:<po
 one run per machine: a second run on the same box would collide. `scripts/run_local.sh` pre-checks
 `PROJECT_PORTS` with `ss -tln` before it starts anything and ends with `FATAL:` naming the holder (never a kill;
 `scripts/stop_all.sh` stops what a crashed run left behind, in the launcher's own cleanup order). A port held by
-one of the run's own external services (`RETRIEVER_URL`, `NEMO_GYM_URL`, `WEBSHOP_ENGINE_BASE_URL`,
+one of the run's own external services (`RETRIEVER_URL`, `AGENT_SERVER_URL`, `WEBSHOP_ENGINE_BASE_URL`,
 `TEACHER_URL`) is skipped.
 
 | port(s) | holder | knob |
@@ -104,7 +104,7 @@ one of the run's own external services (`RETRIEVER_URL`, `NEMO_GYM_URL`, `WEBSHO
 | 7100-7131 | the session servers of the rollout engines | fixed |
 | 7200 | the router of the rollout engines (`--sglang-router-port`) | fixed |
 | 8100 | the gym head server | fixed |
-| 8200 | the gym agent server a run starts itself | `NEMO_GYM_PORT`; an external one: `NEMO_GYM_URL` |
+| 8200 | the gym agent server a run starts itself | `NEMO_GYM_PORT`; an external one: `AGENT_SERVER_URL` |
 | 8265 | ray's dashboard: cannot move, miles submits its training job to `http://127.0.0.1:8265` | fixed |
 | 8300-8999 | the gym resource and model servers | fixed range |
 | 13141-13143 | the OPD teacher (13141); the R2S pipeline's base-student and judge servers (13142, 13143) | fixed |

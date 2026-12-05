@@ -110,7 +110,7 @@ NO_TRANSPORT_FAILURE_FILTER = "miles_agent.dapo_filter.check_no_aborted_no_trans
 NO_TRANSPORT_FAILURE_NONZERO_STD_FILTER = "miles_agent.dapo_filter.check_no_aborted_no_transport_failure_nonzero_std"
 
 # Generate functions (dotted paths for --custom-generate-function-path): miles'
-# own agentic episode through NeMo Gym, and the OPD wrapper around it that
+# own agentic episode through the agent server (agent_bridge), and the OPD wrapper around it that
 # scores each training sample at the teacher (Sample.teacher_log_probs) and
 # appends the pilot dump rows (miles_agent/opd/generate.py; the opd arm and
 # --opd-dump, build_train_args).
@@ -320,7 +320,7 @@ class LaunchArgs(U.ExecuteTrainConfig):
     # The R2S pilot dump: OPD_GENERATE_FN (installed whatever the algo) appends
     # every training episode, in token space, to <save_dir>/opd_dump, which the
     # actors learn as MILES_OPD_DUMP_DIR - the one carrier, read by the hook and
-    # by gym_bridge for the transcript. Under --mode debug_rollout_only the run
+    # by agent_bridge for the transcript. Under --mode debug_rollout_only the run
     # neither evaluates nor saves (_pilot_dump).
     opd_dump: bool = False
 
@@ -329,10 +329,11 @@ class LaunchArgs(U.ExecuteTrainConfig):
     # promote anything load-bearing into an explicit field.
     extra_train_args: str = ""
 
-    # NeMo Gym settings
-    # The agent server(s): NEMO_GYM_URL, else the local agent port scripts/start_gym.sh serves (NEMO_GYM_PORT).
-    nemo_gym_url: str = field(default_factory=lambda: os.environ.get("NEMO_GYM_URL", "http://127.0.0.1:8200"))
-    # Host the NeMo Gym agents reach the session servers on, when they cannot
+    # Agent server settings
+    # The agent server(s) (a NeMo Gym agent or a Harbor trial server): AGENT_SERVER_URL, else the local NeMo Gym
+    # agent port scripts/start_gym.sh serves (NEMO_GYM_PORT).
+    agent_server_url: str = field(default_factory=lambda: os.environ.get("AGENT_SERVER_URL", "http://127.0.0.1:8200"))
+    # Host the agents reach the session servers on, when they cannot
     # use the placed node address (--session-server-external-host; it also
     # keeps every session server on the head node). Empty = placed address.
     session_server_external_host: str = ""
@@ -488,7 +489,7 @@ class RecipeSpec:
     # --dynamic-sampling-filter-path for grpo/gspo/ppo and for dapo.
     filter_path: str = STOCK_NO_ABORTED_FILTER
     dapo_filter_path: str = NO_ABORTED_NONZERO_STD_FILTER
-    # NEMO_GYM_RUN_TIMEOUT (seconds) for one /run; None keeps gym_bridge's
+    # AGENT_RUN_TIMEOUT (seconds) for one /run; None keeps agent_bridge's
     # 600 s default, which multi-turn envs exceed under saturation.
     run_timeout_s: int | None = None
     # Env-var prefixes forwarded verbatim from the launcher's environment into
@@ -864,7 +865,7 @@ def sglang_args(args: LaunchArgs, *, context_length: int = 0) -> str:
 
 
 def session_args(args: LaunchArgs, *, filter_path: str, generate_fn: str = STOCK_AGENTIC_GENERATE_FN) -> str:
-    """The agentic rollout through NeMo Gym: generate/agent/reward hooks, the
+    """The agentic rollout through the agent server: generate/agent/reward hooks, the
     group filter (--dynamic-sampling-filter-path), session servers, router, TITO.
     ``generate_fn``: the custom generate function (OPD_GENERATE_FN for the opd
     arm and the pilot dump, build_train_args)."""
@@ -878,7 +879,7 @@ def session_args(args: LaunchArgs, *, filter_path: str, generate_fn: str = STOCK
     )
     return (
         f"--custom-generate-function-path {generate_fn} "
-        "--custom-agent-function-path miles_agent.gym_bridge.run "
+        "--custom-agent-function-path miles_agent.agent_bridge.run "
         "--custom-rm-path miles_agent.reward_routing.reward_func "
         f"{ENV_METRICS_ARGS}"
         f"--dynamic-sampling-filter-path {filter_path} "
@@ -900,7 +901,7 @@ def session_args(args: LaunchArgs, *, filter_path: str, generate_fn: str = STOCK
         # range. The prometheus port and the engines stay dynamic.
         "--sglang-router-port 7200 "
         # miles >= 0.1.2 defaults to subproc (one child process per episode);
-        # inline keeps gym_bridge.run on the rollout event loop as before.
+        # inline keeps agent_bridge.run on the rollout event loop as before.
         "--custom-agent-function-mode inline "
         f"--tito-model {args.tito_model} "
         f"{template_kwargs}"
@@ -928,8 +929,8 @@ TE_FA4_WINDOW_ARGS = "--custom-megatron-init-path miles_agent.te_fa4_window.fix_
 
 def _disagg_args(gpus_per_node: int, nodes: int) -> str:
     """The disaggregated split over ``nodes`` ray nodes of ``gpus_per_node`` GPUs each: one train node, the rest
-    rollout. Pin the RolloutManager (and its session servers) to the ray head node: NeMo Gym runs there, so every
-    session URL its agents dial stays on that box."""
+    rollout. Pin the RolloutManager (and its session servers) to the ray head node: the agent server is reached from
+    there, so every session URL its agents dial stays on that box."""
     return (
         f"--actor-num-nodes 1 --actor-num-gpus-per-node {gpus_per_node} "
         f"--rollout-num-gpus {(nodes - 1) * gpus_per_node} --pin-rollout-manager-to-head "
@@ -1098,7 +1099,7 @@ def build_extra_env_vars(args: LaunchArgs, spec: RecipeSpec) -> dict[str, str]:
         # recipe dir: bare recipe modules (reward.shape); REPO_ROOT: the
         # miles_agent package (dotted paths, no shadowing possible)
         "PYTHONPATH": f"{args.megatron_path}:{spec.recipe_dir}:{REPO_ROOT}:{U.repo_base_dir}",
-        "NEMO_GYM_URL": args.nemo_gym_url,
+        "AGENT_SERVER_URL": args.agent_server_url,
     }
     if spec.reward_shaping_path:
         # The recipe's shaping terms (recipes/<name>/reward.py); coefficients
@@ -1112,7 +1113,7 @@ def build_extra_env_vars(args: LaunchArgs, spec: RecipeSpec) -> dict[str, str]:
     if args.opd_dump:
         extra_env_vars["MILES_OPD_DUMP_DIR"] = os.path.join(args.save_dir.rstrip("/"), "opd_dump")
     if spec.run_timeout_s is not None:
-        extra_env_vars["NEMO_GYM_RUN_TIMEOUT"] = str(spec.run_timeout_s)
+        extra_env_vars["AGENT_RUN_TIMEOUT"] = str(spec.run_timeout_s)
     # The wandb run lives in the ray driver, which receives every actor's
     # forwarded stdout (sglang decode chatter): default console capture
     # uploads ~300MB/run of output.log. Metrics are unaffected; the full

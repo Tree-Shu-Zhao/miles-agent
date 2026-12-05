@@ -23,7 +23,7 @@
 #     trained (ReadTimeout -> EngineError(status=None) -> 502 ->
 #     run_transport_failed); only the diagnostics differ.
 #   * WEBSHOP_ENGINE_SESSION_TTL (2400) > adapter session_ttl_s (1800,
-#     webshop.yaml) > NEMO_GYM_RUN_TIMEOUT (1200, recipes/webshop/run.py): the
+#     webshop.yaml) > AGENT_RUN_TIMEOUT (1200, recipes/webshop/run.py): the
 #     engine never evicts a session the adapter still considers live, and the
 #     adapter never evicts one a running /run may still step.
 #   * WEBSHOP_ENGINE_BASE_URL is what the adapter dials; it must reach

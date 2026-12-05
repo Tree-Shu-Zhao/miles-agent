@@ -98,7 +98,7 @@ class ScienceworldResourcesServerConfig(SessionGymConfig):
     # every object); the lists below are capped by max_admissible_commands.
     max_obs_chars: int = 4096
     max_admissible_commands: int = 60
-    # Must exceed NEMO_GYM_RUN_TIMEOUT (1200 s in the recipes).
+    # Must exceed AGENT_RUN_TIMEOUT (1200 s in the recipes).
     session_ttl_s: float = 1800.0
     sweep_interval_s: float = 60.0
     # In-process mode only (env_workers=0): executor threads for blocking calls.

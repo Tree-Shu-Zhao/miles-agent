@@ -1,5 +1,5 @@
 """Prompt rows of Harbor tasks for miles (the tmax recipe's --prompt-data and
---eval-prompt-data): one row a task, its prompt the task's instruction, its metadata what gym_bridge posts to the
+--eval-prompt-data): one row a task, its prompt the task's instruction, its metadata what agent_bridge posts to the
 trial server's /run (``instance_id``: the task's name as the server knows it; ``max_episode_steps``: the agent's
 turns, its harness's step limit).
 

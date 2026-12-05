@@ -14,7 +14,7 @@ through a per-episode proxy (e.g. Miles' session server) record ONLY
   POST /verify for the reward.
 
 /run returns a BaseVerifyResponse-shaped dict; a trainer-side adapter
-(e.g. miles_agent/gym_bridge.py) forwards its ``reward`` into
+(e.g. miles_agent/agent_bridge.py) forwards its ``reward`` into
 ``sample.metadata["reward"]``.
 """
 

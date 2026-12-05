@@ -1,4 +1,4 @@
-"""miles_harbor.trial_server: the /run answers gym_bridge reads, from a stand-in for Harbor's trial (Trial.create
+"""miles_harbor.trial_server: the /run answers agent_bridge reads, from a stand-in for Harbor's trial (Trial.create
 patched: it writes mini-swe-agent's trajectory where Harbor's mounted logs put it, emits its start, end or cancel to
 the hooks, and returns a result shaped as Harbor's TrialResult); the harness's rollout kwargs and outcome on their
 own."""
@@ -362,7 +362,7 @@ async def test_a_graded_trial_answers_its_reward_and_how_it_ended(server, config
     assert answer["reward"] == 1.0 and answer["aborted"] == 0.0 and answer["agent_error"] == 0.0
     assert answer["exit_submitted"] == 1.0 and answer["agent_steps"] == 12.0
     assert answer["agent_metrics"]["total_tool_time"] >= 0.0
-    # every top-level number but reward is a gym_bridge env metric
+    # every top-level number but reward is a agent_bridge env metric
     assert all(isinstance(value, float) for key, value in answer.items() if key != "agent_metrics")
     (trial,) = FakeTrial.created
     assert (
@@ -478,7 +478,7 @@ async def test_a_run_that_raised_answers_500_even_with_its_tests_skipped(tmax, c
 @pytest.mark.parametrize("rule", [True, False])
 async def test_a_model_call_failure_answers_500_never_a_reward(tmax, config, rule):
     # vanillux's ModelCallError (its model server failed MODEL_CALL_ATTEMPTS calls): no reward, with or without TMax's
-    # rule; gym_bridge reports the 500 as run_transport_failed and the trainer drops the group (a selftest that points
+    # rule; agent_bridge reports a 500 as run_transport_failed and the trainer drops the group (a selftest that points
     # the agents at a closed port gets this answer too)
     tmax.config = tmax.config.model_copy(update={"reward_requires_submit": rule})
     FakeTrial.status = {"exit_status": "model_error", "steps": 0}

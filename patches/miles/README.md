@@ -72,7 +72,7 @@ logs the same names through them (`launcher.ENV_METRICS_ARGS`, on every recipe
 through `session_args`) and returns False, so miles' own metrics are unchanged;
 the env/* row is logged separately at the same step key. The producers did not
 change: gym_root's tool_call_agent counts policy_400_truncated and tool_errors
-into the /run response, `miles_agent/gym_bridge.py` forwards them and stamps
+into the /run response, `miles_agent/agent_bridge.py` forwards them and stamps
 run_transport_failed=1 on a /run transport failure (otherwise a silent 0.0
 reward), and the OPD hook adds its opd_* counters. The session-server v2 caveat
 moved with it (the module docstring). `tests/test_env_metrics.py` pins the
@@ -84,7 +84,7 @@ It flattened text-only OpenAI content-part lists (the form ProRL's OpenHands
 fork sends) into SGLang's space-joined string, in the forwarded body and in the
 messages both session versions render input_ids from: the TITO templates read
 string content only. The agents this repo runs send string content (the
-env_loop_agent episodes behind gym_bridge, mini-swe-agent under Harbor), and v0.2.0
+env_loop_agent episodes behind agent_bridge, mini-swe-agent under Harbor), and v0.2.0
 and upstream main still render the client's messages as sent, so the patch only
 mattered for a black-box agent that sends lists: such an agent has to flatten
 its content itself, or the patch comes back (its last version is in this

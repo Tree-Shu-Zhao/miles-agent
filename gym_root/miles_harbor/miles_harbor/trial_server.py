@@ -1,9 +1,9 @@
 """Harbor trials for miles' rollouts: POST /run runs one trial of a task, its agent pointed at the rollout's
-session server, and answers the trial's reward, as a gym agent server answers for a nemo-gym episode.
+session server, and answers the trial's reward (miles_agent.agent_bridge's /run protocol; no NeMo Gym involved).
 
     python -m miles_harbor.trial_server --config <server.yaml> --host <ip> --port <port>
 
-miles_agent.gym_bridge is the client (NEMO_GYM_URL): its /run body carries the row's metadata (``instance_id``:
+miles_agent.agent_bridge is the client (AGENT_SERVER_URL): its /run body carries the row's metadata (``instance_id``:
 the task, ``max_episode_steps``: the agent's turns), ``policy_base_url`` (the session's /v1, where every model
 call of the agent is recorded) and ``responses_create_params`` (``max_output_tokens``: each reply's tokens; the
 session server fills the sampling it leaves unset). Every top-level number of the answer reaches wandb as an
@@ -21,9 +21,9 @@ not in its image store) stops the server there (the backend's unrunnable_tasks).
 - tests that ran and did not grade (they outran the verifier's timeout, wrote no reward file, an empty or an unreadable
   one) score 0, as a failing test does (``verifier_failed``): what the agent left behind is what they ran on;
 - a trial without a reward otherwise (its environment, the agent's install or the tests' upload failed; the agent's
-  run raised, e.g. its model server failed it; it outran ``trial_timeout_s``) answers 500: gym_bridge reports
+  run raised, e.g. its model server failed it; it outran ``trial_timeout_s``) answers 500: agent_bridge reports
   ``run_transport_failed`` and the DAPO filter drops the group rather than train on a made-up reward;
-- POST /abort (gym_bridge.abort: DAPO has the groups it needs) answers every /run in flight ``aborted`` at once
+- POST /abort (agent_bridge.abort: DAPO has the groups it needs) answers every /run in flight ``aborted`` at once
   (the trainer discards those samples) and cancels their trials, whose sandboxes Harbor still stops.
 
 The sandbox backend is Harbor's ``environment.import_path``: ``environment_import_path`` in the config, else

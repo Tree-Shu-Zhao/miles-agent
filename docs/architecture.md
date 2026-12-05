@@ -9,7 +9,7 @@ and where tool-call markup lives. Paths are relative to the repo root.
 miles train  ──custom-generate──▶ miles.rollout.generate_hub.agentic_tool_call.generate
                                         │  mints per-episode session URL
                                         ▼
-                     miles_agent/gym_bridge.run
+                     miles_agent/agent_bridge.run
                                         │  POST /run {responses_create_params,
                                         │             metadata (tools, task, budgets),
                                         ▼             policy_base_url=session URL}

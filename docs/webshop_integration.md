@@ -24,7 +24,7 @@ across it the way the in-repo `wiki_search` server proxies to its retriever:
 miles train ─custom-generate─▶ agentic_tool_call.generate
                                      │  per-episode session URL
                                      ▼
-                     miles_agent.gym_bridge.run  (unchanged)
+                     miles_agent.agent_bridge.run  (unchanged)
                                      │  POST /run
                                      ▼
         env_loop_agent  (py3.13, UNCHANGED — the alfworld agent)
@@ -115,7 +115,7 @@ mechanism, tier by tier:
    session.
 3. **Agent + bridge.** `env_loop_agent` calls `raise_for_status` on the
    adapter's `/reset` and `/step`, so an adapter 5xx fails the whole gym
-   `/run`; `miles_agent.gym_bridge.run` catches that (and `/run` timeouts /
+   `/run`; `miles_agent.agent_bridge.run` catches that (and `/run` timeouts /
    cancellations) and returns `env_metrics.run_transport_failed = 1.0` with
    no `reward` key.
 4. **Trainer filter.** `recipes/webshop/run.py` selects
@@ -155,7 +155,7 @@ Single source of truth for the shell side: `env_servers/webshop/defaults.sh`
 
 | layer | knob | value | rule |
 |---|---|---|---|
-| gym `/run` | `NEMO_GYM_RUN_TIMEOUT` (`recipes/webshop/run.py`) | 1200 s | 15 model calls under saturation exceed the 600 s default |
+| gym `/run` | `AGENT_RUN_TIMEOUT` (`recipes/webshop/run.py`) | 1200 s | 15 model calls under saturation exceed the 600 s default |
 | adapter | `session_ttl_s` (`configs/webshop.yaml`) | 1800 s | > run timeout: a live episode is never evicted mid-run |
 | engine | `--session-ttl` (`WEBSHOP_ENGINE_SESSION_TTL`) | 2400 s | > adapter TTL: the engine never evicts a session the adapter still considers live |
 | engine | `--engine-call-timeout` (`WEBSHOP_ENGINE_CALL_TIMEOUT`) | 120 s | per IPC op; exceeding it SIGKILLs + respawns the worker |
@@ -376,7 +376,7 @@ env_servers/webshop/                         # py3.10 engine tier
   tests/            fake_engine_factory.py + test_server.py (pool, HTTP, sweeper, gated real engine)
 
 miles_agent/
-  gym_bridge.py     /run client; sets env_metrics.run_transport_failed
+  agent_bridge.py     /run client; sets env_metrics.run_transport_failed
   reward_routing.py env vs train reward keys
   dapo_filter.py    dynamic-sampling filters incl. check_no_aborted_no_transport_failure
   launcher.py       shared recipe launcher (train-arg / env-var builders, why-comments)

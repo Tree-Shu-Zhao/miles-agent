@@ -25,10 +25,10 @@ import socket
 import threading
 from typing import Any
 
-from miles_agent import gym_bridge
+from miles_agent import agent_bridge
 
 # "tools" is kept: the R2S takeover stage re-declares the env action tool from it.
-_SKIP_METADATA_KEYS = {"env_metrics", "agent_metrics", "reward", "raw_reward", gym_bridge.TRANSCRIPT_KEY}
+_SKIP_METADATA_KEYS = {"env_metrics", "agent_metrics", "reward", "raw_reward", agent_bridge.TRANSCRIPT_KEY}
 _lock = threading.Lock()
 _handles: dict[str, Any] = {}
 

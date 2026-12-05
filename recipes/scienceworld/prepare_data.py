@@ -72,7 +72,7 @@ def default_test_jsonl() -> Path:
     return data_root / "scienceworld" / "scienceworld_test1308.jsonl"
 
 
-# Responses-form flat tool schema (same shape as the alfworld rows); gym_bridge
+# Responses-form flat tool schema (same shape as the alfworld rows); agent_bridge
 # moves metadata["tools"] into responses_create_params and the agents'
 # to_chat_tools() nests it for chat completions. The name must match the env
 # server's action_tool_name config (default "act").

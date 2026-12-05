@@ -30,7 +30,7 @@
 #   POLICY_MODEL POLICY_HF            the policy (Qwen3.5-4B under $MILES_AGENT_MODELS)
 #   TEACHER_MODEL / TEACHER_HF / TEACHER_URL   the OPD teacher of a *_teacher topology: the LAST node serves it
 #                                     (scripts/teacher_node.sh) unless TEACHER_URL names a serving one (one node fewer)
-#   NEMO_GYM_URL                      preset = external agent server(s), a comma list; this run starts no gym (tmax: required)
+#   AGENT_SERVER_URL                      preset = external agent server(s), a comma list; this run starts no gym (tmax: required)
 #   RETRIEVER_URL                     search_r1: the external retriever (a job wrapper's bridge sets it)
 #   GYM_VENV_ROOT                     prebuilt gym venvs (scripts/build_gym_venvs.sh); unset = `uv run` from 3rdparty/Gym
 #   RUN_SCRIPT                        the driver under recipes/<recipe>/ (default run.py; eval_full.py, opd.py)
@@ -184,7 +184,7 @@ fi
 # ---- head: the fixed ports (a holder is named, never killed: a stale-process sweep is a job wrapper's business) ----
 # the ports of our own services are skipped: a wrapper's retriever bridge, an external gym / engine / teacher
 # shellcheck disable=SC2086
-is_dry_run || port_precheck $PROJECT_PORTS -- ${RETRIEVER_URL:-} ${NEMO_GYM_URL:-} ${WEBSHOP_ENGINE_BASE_URL:-} ${TEACHER_URL:-}
+is_dry_run || port_precheck $PROJECT_PORTS -- ${RETRIEVER_URL:-} ${AGENT_SERVER_URL:-} ${WEBSHOP_ENGINE_BASE_URL:-} ${TEACHER_URL:-}
 
 # ---- head: data prep (idempotent) ----
 "$RECIPE_PREPARE_DATA"
@@ -219,8 +219,8 @@ fi
 "$RECIPE_PRE_GYM"
 
 # ---- head: the gym servers ----
-if [ -n "${NEMO_GYM_URL:-}" ]; then
-  echo "gym: NEMO_GYM_URL=$NEMO_GYM_URL is preset (an external agent server): this run starts no gym"
+if [ -n "${AGENT_SERVER_URL:-}" ]; then
+  echo "gym: AGENT_SERVER_URL=$AGENT_SERVER_URL is preset (an external agent server): this run starts no gym"
 else
   render_env_yaml
   gym_start_and_wait

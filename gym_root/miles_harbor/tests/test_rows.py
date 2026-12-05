@@ -1,4 +1,4 @@
-"""miles_harbor.rows: the prompt rows of Harbor tasks gym_bridge posts to the trial server (the dataset's tasks
+"""miles_harbor.rows: the prompt rows of Harbor tasks agent_bridge posts to the trial server (the dataset's tasks
 from a stand-in for trial_server.load_tasks)."""
 
 import json

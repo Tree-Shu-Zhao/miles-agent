@@ -1,4 +1,4 @@
-"""miles_agent.gym_bridge's transport: /abort fan-out, the spread of episodes over every NEMO_GYM_URL server (four tests moved here from the deleted harness agent's test file), the /run body, metric forwarding and the retry."""
+"""miles_agent.agent_bridge's transport: /abort fan-out, the spread of episodes over every AGENT_SERVER_URL server (four tests moved here from the deleted harness agent's test file), the /run body, metric forwarding and the retry."""
 
 import asyncio
 from unittest.mock import MagicMock
@@ -6,17 +6,17 @@ from unittest.mock import MagicMock
 import pytest
 import httpx
 
-from miles_agent import gym_bridge
+from miles_agent import agent_bridge
 
 _REAL_CLIENT = httpx.AsyncClient  # captured once: a test that swaps the transport twice must not wrap the previous wrapper
 
 
 def _bridge_with_transport(monkeypatch, handler):
     transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(gym_bridge.httpx, "AsyncClient", lambda **kw: _REAL_CLIENT(transport=transport, **kw))
-    monkeypatch.setenv("NEMO_GYM_URL", "http://gym:8201")
-    monkeypatch.setattr(gym_bridge, "_in_flight", {})
-    return gym_bridge
+    monkeypatch.setattr(agent_bridge.httpx, "AsyncClient", lambda **kw: _REAL_CLIENT(transport=transport, **kw))
+    monkeypatch.setenv("AGENT_SERVER_URL", "http://gym:8201")
+    monkeypatch.setattr(agent_bridge, "_in_flight", {})
+    return agent_bridge
 
 
 # ---- the four tests moved here from the harness agent's test file (bodies unchanged; the helper above is theirs, with
@@ -28,8 +28,8 @@ async def test_bridge_abort_asks_the_agent_server_to_stop(monkeypatch):
         seen.append(str(request.url))
         return httpx.Response(200, json={"aborted": 3})
 
-    gym_bridge = _bridge_with_transport(monkeypatch, handler)
-    await gym_bridge.abort(MagicMock())
+    agent_bridge = _bridge_with_transport(monkeypatch, handler)
+    await agent_bridge.abort(MagicMock())
     assert seen == ["http://gym:8201/abort"]
 
 
@@ -41,15 +41,15 @@ async def test_bridge_spreads_episodes_over_every_agent_server(monkeypatch):
         await release.wait()
         return httpx.Response(200, json={"reward": 1.0})
 
-    gym_bridge = _bridge_with_transport(monkeypatch, handler)
-    monkeypatch.setenv("NEMO_GYM_URL", "http://gym-a:8201, http://gym-b:8201/")
-    runs = [asyncio.create_task(gym_bridge.run("http://session:1", "fix it", {}, {})) for _ in range(5)]
+    agent_bridge = _bridge_with_transport(monkeypatch, handler)
+    monkeypatch.setenv("AGENT_SERVER_URL", "http://gym-a:8201, http://gym-b:8201/")
+    runs = [asyncio.create_task(agent_bridge.run("http://session:1", "fix it", {}, {})) for _ in range(5)]
     while len(hosts) < 5:
         await asyncio.sleep(0.01)
     assert sorted(hosts) == ["gym-a"] * 3 + ["gym-b"] * 2  # the fewest in flight, ties to the first
     release.set()
     assert [result["reward"] for result in await asyncio.gather(*runs)] == [1.0] * 5
-    assert [gym_bridge._in_flight[url] for url in ("http://gym-a:8201", "http://gym-b:8201")] == [0, 0]
+    assert [agent_bridge._in_flight[url] for url in ("http://gym-a:8201", "http://gym-b:8201")] == [0, 0]
 
 
 async def test_bridge_abort_asks_every_agent_server(monkeypatch):
@@ -59,32 +59,32 @@ async def test_bridge_abort_asks_every_agent_server(monkeypatch):
         seen.append(str(request.url))
         return httpx.Response(404 if request.url.host == "gym-a" else 200, json={"aborted": 1})
 
-    gym_bridge = _bridge_with_transport(monkeypatch, handler)
-    monkeypatch.setenv("NEMO_GYM_URL", "http://gym-a:8201,http://gym-b:8201")
-    await gym_bridge.abort(MagicMock())
+    agent_bridge = _bridge_with_transport(monkeypatch, handler)
+    monkeypatch.setenv("AGENT_SERVER_URL", "http://gym-a:8201,http://gym-b:8201")
+    await agent_bridge.abort(MagicMock())
     assert seen == ["http://gym-a:8201/abort", "http://gym-b:8201/abort"]
 
 
 @pytest.mark.parametrize("status", [404, 500])
 async def test_bridge_abort_never_raises(monkeypatch, status):
-    gym_bridge = _bridge_with_transport(monkeypatch, lambda request: httpx.Response(status, json={}))
-    await gym_bridge.abort(MagicMock())  # 404 = agent without /abort (env_loop_agent): drain as before
+    agent_bridge = _bridge_with_transport(monkeypatch, lambda request: httpx.Response(status, json={}))
+    await agent_bridge.abort(MagicMock())  # 404 = agent without /abort (env_loop_agent): drain as before
 
 
 # ---- new ----
 def test_agent_urls_default_is_the_local_agent_port_and_splits_a_list(monkeypatch):
-    monkeypatch.delenv("NEMO_GYM_URL", raising=False)
-    assert gym_bridge.agent_urls() == ["http://127.0.0.1:8200"]  # C2's default (DESIGN D-knobs row: 8200)
-    monkeypatch.setenv("NEMO_GYM_URL", " http://a:1/ ,, http://b:2")
-    assert gym_bridge.agent_urls() == ["http://a:1", "http://b:2"]
+    monkeypatch.delenv("AGENT_SERVER_URL", raising=False)
+    assert agent_bridge.agent_urls() == ["http://127.0.0.1:8200"]  # C2's default (DESIGN D-knobs row: 8200)
+    monkeypatch.setenv("AGENT_SERVER_URL", " http://a:1/ ,, http://b:2")
+    assert agent_bridge.agent_urls() == ["http://a:1", "http://b:2"]
 
 
 def test_build_run_body_translates_sampling_to_the_responses_dialect():
-    body = gym_bridge.build_run_body("http://s:1", "q", {"temperature": 0.7, "top_p": None, "max_tokens": 32}, {"tools": [{"n": 1}], "k": "v"})
+    body = agent_bridge.build_run_body("http://s:1", "q", {"temperature": 0.7, "top_p": None, "max_tokens": 32}, {"tools": [{"n": 1}], "k": "v"})
     assert body["policy_base_url"] == "http://s:1/v1"
     assert body["responses_create_params"] == {"input": [{"role": "user", "content": "q"}], "tools": [{"n": 1}], "temperature": 0.7, "max_output_tokens": 32}
     assert body["k"] == "v" and "tools" not in body
-    assert gym_bridge.build_run_body("http://s:1", [{"role": "user", "content": "x"}], {}, {})["responses_create_params"]["input"] == [{"role": "user", "content": "x"}]
+    assert agent_bridge.build_run_body("http://s:1", [{"role": "user", "content": "x"}], {}, {})["responses_create_params"]["input"] == [{"role": "user", "content": "x"}]
 
 
 async def test_run_forwards_numeric_counters_and_agent_metrics(monkeypatch):
@@ -104,7 +104,7 @@ async def test_run_marks_a_transport_failure_and_releases_the_slot(monkeypatch):
         await asyncio.sleep(5)
         return httpx.Response(200, json={"reward": 1.0})
     b = _bridge_with_transport(monkeypatch, slow)
-    monkeypatch.setenv("NEMO_GYM_RUN_TIMEOUT", "0.05")
+    monkeypatch.setenv("AGENT_RUN_TIMEOUT", "0.05")
     assert await b.run("http://s:1", "q", {}, {}) == {"env_metrics": {"run_transport_failed": 1.0}}
     assert b._in_flight["http://gym:8201"] == 0
     # a 5xx is an HTTPStatusError, not a TransportError: no retry, the episode is marked and the slot released

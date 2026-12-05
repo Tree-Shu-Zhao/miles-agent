@@ -32,7 +32,7 @@ miles_agent/launcher.py for the drain/staleness semantics of each arm.
 
 Prerequisites:
 - A NeMo Gym deployment serving scienceworld_env + env_loop_agent
-  (scripts/start_gym.sh); point NEMO_GYM_URL at the env_loop_agent server.
+  (scripts/start_gym.sh); point AGENT_SERVER_URL at the env_loop_agent server.
   The scienceworld_env server hosts one warm JVM per worker process on the
   pinned scienceworld.jar + JDK 17; the training entry hands it jar_path /
   java_home / env_workers as gym overrides (docs/scienceworld_integration.md).
@@ -46,7 +46,7 @@ Prerequisites:
   below index into it.
 
 Usage:
-    NEMO_GYM_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
+    AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
     python run.py --topology async_3n         # expects external ray, 3 nodes
     python run.py --topology fully_async_3n   # expects external ray, 3 nodes
     python run.py --mode debug_rollout_only
