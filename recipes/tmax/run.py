@@ -3,9 +3,9 @@
 TMax (AllenAI, arXiv 2606.23321; hamishivi/tmax @6d3d606c, training/open-instruct/scripts/tmax/RL/qwen35_4b.sh)
 trains Qwen3.5-4B with outcome-only RL on TMax-15K, 14,601 synthetic terminal tasks each in its own prebuilt image,
 and lifts TB-Lite from 31.8 to 42.6 (TB 2.1 14.2 -> 19.9, TB 2.0 16.6 -> 18.9; released checkpoint: step 200). This
-recipe keeps its harness, tasks, budgets and loss: the tasks are Harbor tasks (recipes/tmax/prepare.py), run by
-miles_harbor's trial server with TMax's own harness, vanillux (miles_harbor.vanillux), beside
-the sandbox.
+recipe keeps its harness, budgets and loss; its tasks are TMax-13K v1.1 (harbor:tmax/tmax-13k-v1.1@v1.1, 13,565 tasks
+of the same images, the set NeMo-RL's TMax runs train on) as Harbor tasks (recipes/tmax/prepare.py tasks-v1.1), run
+by miles_harbor's trial server with TMax's own harness, vanillux (miles_harbor.vanillux), beside the sandbox.
 
     TMax-4B (qwen35_4b.sh)                          this recipe
     hamishivi/Qwen3.5-4B (Qwen3.5-4B's weights,      Qwen3.5-4B, thinking on (enable_thinking), each turn
@@ -17,8 +17,9 @@ the sandbox.
       (active sampling)                                transport failure: a trial without a reward)
     advantage r - mean(group), no std                 --disable-grpo-std-normalization
     token-level loss, masked tokens in the count     --calculate-per-token-loss
-    DPPO, binary TV 0.1 against the engine's         miles_agent.dppo (--use-rollout-logprobs, the clip off)
-      log-probs, no clip, no TIS, no KL
+    DPPO, binary TV 0.1 against the engine's         miles_agent.dppo (--use-rollout-logprobs, PPO's clip off,
+      log-probs, ratio cap 10, no PPO clip, no TIS,    the ratio's gradient weight capped at 10)
+      no KL
     lr 1e-6 constant, AdamW wd 0, grad clip 1        same
     T 1.0, top-p 1.0                                  same
     every call of an episode seeded: vLLM, seed      every call samples anew; seeded calls (tmax4b4) cut
@@ -28,16 +29,17 @@ the sandbox.
       prompt + 65,536 replies and tool output),        max_context_tokens; each bash call of a reply a step);
       64 tool calls, 120 s a command                   the engines and the trainer take CONTEXT_MARGIN more
                                                       for its estimate of tool output
-    the tests run by the submit's command, in its    Harbor's verifier once the agent has submitted, the
-      120 s (past them: no reward, the episode         task's 600 s (task.toml)
+    the tests run by the submit's command, in its    Harbor's verifier once the agent has submitted, 600 s
+      120 s (past them: no reward, the episode         (prepare.py's TRAIN_VERIFIER_TIMEOUT, as NeMo-RL's)
       goes on)
-    no clock on an episode                            the agent's 3,600 s (HARBOR_AGENT_TIMEOUT_S): past it
+    no clock on an episode                            the agent's clock: v1.1's task.toml 600 s, or
+                                                      HARBOR_AGENT_TIMEOUT_S when the job sets it: past it
                                                       reward 0, trained (staleness drops most such groups)
-    a sandbox out of memory: reward 0, the end       the memory guard kills its largest process, the
-                                                      episode goes on
-    fully async, 4 steps of staleness, in-flight     --fully-async, no staleness cap by default (in-flight
+    a sandbox out of memory: reward 0, the end       past v1.1's 2 GB limit the sandbox's cgroup OOM killer
+                                                      kills a process in it; the episode goes on
+    fully async, 4 steps of staleness, in-flight     --fully-async --max-weight-staleness 4 (in-flight
       weight updates (~7 min a step: ~30 min)          requests retract onto the new weights; at our ~2 min a
-                                                      step a 4-version cap dropped the slowest groups)
+                                                      step the 4 versions span ~8-9 min, not TMax's ~30)
     FP32 LM head (trainer and vLLM)                   the engines' (--sglang-enable-fp32-lm-head) and the
                                                       trainer's (miles --fp32-lm-head: fp32 logits computed
                                                       in log_probs_chunk_size chunks)
@@ -45,10 +47,13 @@ the sandbox.
                                                       (attention_backend; sglang's pick, triton, decodes 1.5-1.7x
                                                       slower on the engines used)
     no submit: reward 0, tests not run                HARBOR_REWARD_REQUIRES_SUBMIT=1 (trial server)
-    sandboxes 4 GB, no CPU limit, internet on         4 GB (task.toml), 2 pinned CPUs, no network while the
-                                                      agent works (the user's call: no internet then;
-                                                      vanillux calls the model from beside the sandbox); the
-                                                      tests keep the task's network
+    sandboxes 4 GB, no CPU limit, internet on;       OpenSandbox (miles_harbor.opensandbox_env): v1.1's
+      the image as it is                               task.toml, 2 GB and 1 CPU as hard limits, the task's
+                                                      network (on) for the agent and the tests alike
+                                                      (OpenSandbox cannot cut a sandbox's egress for the
+                                                      agent's phase alone); the image with v1.1's Dockerfile
+                                                      run on it (/logs/verifier, /app -> /workspace when the
+                                                      image has no /app) as an overlay at the sandbox's start
     16 learners (2 nodes, ZeRO-3 + SP 4) and 16      --train-nodes / --rollout-nodes of the job's 8-GPU
       vLLM TP1 engines (2 nodes)                       nodes: TP 1, the data-parallel width the rest
 
@@ -144,9 +149,10 @@ class ScriptArgs(LaunchArgs):
     # trial servers' capacity (HARBOR_MAX_CONCURRENT each)
     async_max_concurrent_samples: int = 512
     # Drop a group whose oldest tokens are more than this many weight versions old when the trainer takes it; 0 =
-    # never. TMax's cap of 4 steps spans ~30 min at its ~7 min a step; at our ~2 min a step it spanned ~8-9 min and
-    # dropped the slowest ~10% of the mixed groups, which held a third of the context overflows (tmax4b2).
-    max_weight_staleness: int = 0
+    # never. TMax's async_steps 4 (NeMo-RL's windowed sampler: 4 versions too). Its 4 steps span ~30 min at TMax's
+    # ~7 min a step; at our ~2 min a step they span ~8-9 min, and in tmax4b2 they dropped the slowest ~10% of the
+    # mixed groups, which held a third of the context overflows.
+    max_weight_staleness: int = 4
     # TMax's FP32 LM head on the trainer's side as well: the log-probs from fp32 logits computed log_probs_chunk_size
     # tokens at a time (miles --fp32-lm-head, patches/miles/miles-fp32-lm-head.patch), and the policy's entropy
     # logged (--observe-training-entropy: train/entropy_loss). The engines' fp32 head is always on.
@@ -203,7 +209,8 @@ def _eval_args(args: ScriptArgs) -> str:
     )
 
 
-# TMax's loss (module docstring): GRPO's centered advantage, DPPO's mask against the engine's log-probs, no clip
+# TMax's loss (module docstring): GRPO's centered advantage, DPPO's mask against the engine's log-probs and its ratio
+# cap of 10 (miles_agent.dppo), PPO's clip off
 _DPPO_ARGS = (
     "--advantage-estimator grpo "
     "--disable-grpo-std-normalization "

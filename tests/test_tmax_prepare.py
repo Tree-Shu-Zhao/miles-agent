@@ -82,3 +82,97 @@ def test_rows_fatal_on_a_store_without_a_task(tmp_path, harbor):
     (tmp_path / "empty").mkdir()
     with pytest.raises(SystemExit, match="no task dir with a task.toml"):
         prepare.write_rows(tmp_path / "empty", other, tmp_path / "none.jsonl", 64)
+
+
+V11_IMAGE = "hamishi740/swerl-tmax-v3:618e344e0172"
+# a v1.1 task.toml as the release has it (its metadata cut short); the tests' timeout not yet the training one
+V11_TOML = f"""\
+schema_version = "1.1"
+
+[task]
+name = "tmax/task_000000_c19dda5b-v1.1"
+description = "developer bisecting a regression across 200 commits"
+
+[metadata]
+task_id = "task_000000_c19dda5b"
+original_image = "{V11_IMAGE}"
+architecture = "linux/amd64"
+docker_image = "{V11_IMAGE}"
+
+[agent]
+timeout_sec = 600.0
+user = "root"
+
+[verifier]
+timeout_sec = 900.0
+user = "root"
+
+[environment]
+workdir = "/app"
+cpus = 1
+memory_mb = 2048
+allow_internet = true
+"""
+V11_DOCKERFILE = (
+    f"FROM {V11_IMAGE}\nUSER root\n"
+    "RUN mkdir -p /workspace /output /logs/verifier /root && ([ -d /app ] || ln -sf /workspace /app)\nWORKDIR /app\n"
+)
+
+
+def write_v11_task(source: Path, task_id: str, toml: str = V11_TOML, dockerfile: str = V11_DOCKERFILE) -> Path:
+    task = source / task_id
+    (task / "environment").mkdir(parents=True)
+    (task / "tests").mkdir()
+    (task / "tests" / "test.sh").write_text("#!/bin/bash\nmkdir -p /logs/verifier\n")
+    (task / "instruction.md").write_text("Bisect it.\n")
+    (task / "setup.sh").write_text("#!/bin/bash\napt-get install -y gcc\n")
+    (task / "task.toml").write_text(toml)
+    (task / "environment" / "Dockerfile").write_text(dockerfile)
+    (task / "environment" / "docker-compose.yaml").write_text("services:\n  main:\n    platform: linux/amd64\n")
+    return task
+
+
+def test_v11_tasks_keep_the_release_but_name_the_image_and_overlay_its_dockerfile(tmp_path, harbor):
+    import tomllib
+
+    from miles_harbor.opensandbox_env import why_unrunnable
+
+    write_v11_task(tmp_path / "src", "task_000000_c19dda5b")
+    out = tmp_path / "tasks"
+    assert prepare.write_v11_tasks(tmp_path / "src", out) == {"tasks": 1}
+    task = out / "task_000000_c19dda5b-v1.1"  # as Harbor names it: the trial server finds it by its dir
+    assert sorted(str(p.relative_to(task)) for p in task.rglob("*") if p.is_file()) == [
+        "environment/Dockerfile",
+        "instruction.md",
+        "task.toml",
+        "tests/test.sh",
+    ]
+    assert (task / "environment" / "Dockerfile").read_text() == V11_DOCKERFILE
+    written = (task / "task.toml").read_text()
+    config, published = tomllib.loads(written), tomllib.loads(V11_TOML)
+    assert config["environment"]["docker_image"] == V11_IMAGE and config["verifier"]["timeout_sec"] == 600.0
+    config["environment"].pop("docker_image")
+    config["verifier"]["timeout_sec"] = 900.0
+    assert config == published  # 2 GB, 1 CPU, internet on, the agent's 600 s: as published
+    assert why_unrunnable(task) is None
+    # the rows: the task by its Harbor name, its image the task.toml's
+    (tmp_path / "store.txt").write_text(f"docker://{V11_IMAGE}\n")
+    assert prepare.write_rows(out, tmp_path / "store.txt", tmp_path / "rows.jsonl", 64) == {"rows": 1, "no_image": 0}
+    assert ids(tmp_path / "rows.jsonl") == ["task_000000_c19dda5b-v1.1"]
+
+
+def test_v11_tasks_fatal_on_what_is_not_the_release(tmp_path, harbor):
+    cases = {
+        "build": dict(dockerfile=V11_DOCKERFILE + "COPY x /x\n"),
+        "image": dict(dockerfile=V11_DOCKERFILE.replace(V11_IMAGE, "other/img:1")),
+        "named": dict(),  # a dir its [task] name does not name
+        "has-image": dict(toml=V11_TOML + 'docker_image = "x"\n'),
+    }
+    whys = {"build": "no overlay", "image": "no overlay", "named": "is not tmax/named-v1.1", "has-image": "expected"}
+    for case, kwargs in cases.items():
+        write_v11_task(tmp_path / case, "named" if case == "named" else "task_000000_c19dda5b", **kwargs)
+        with pytest.raises(ValueError, match=whys[case]):
+            prepare.write_v11_tasks(tmp_path / case, tmp_path / f"out-{case}")
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(SystemExit, match="FATAL: no task dir"):
+        prepare.write_v11_tasks(tmp_path / "empty", tmp_path / "out-empty")

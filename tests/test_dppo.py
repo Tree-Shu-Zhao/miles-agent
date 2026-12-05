@@ -8,7 +8,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from miles_agent.dppo import DELTA, dppo_binary_tv  # noqa: E402
+from miles_agent.dppo import DELTA, RATIO_CAP, dppo_binary_tv  # noqa: E402
 
 ARGS = SimpleNamespace(eps_clip=1e6, eps_clip_high=1e6, eps_clip_c=None, use_rollout_logprobs=True)
 
@@ -62,6 +62,32 @@ def test_a_token_far_from_mu_is_masked_only_when_the_update_pushes_it_further():
 
 def test_the_threshold_is_tmaxs():
     assert DELTA == 0.1
+
+
+def test_the_ratio_cap_is_tmaxs():
+    assert RATIO_CAP == 10.0
+
+
+def test_a_ratio_over_the_cap_gets_the_caps_gradient():
+    # within DELTA (no mask), r = 20, 5 and 1/20: only the first is over the cap
+    cases = [(-1.0, 0.02, 0.001), (1.0, 0.005, 0.001), (1.0, 0.001, 0.02)]
+    advantages, pi_probs, mu_probs = zip(*cases, strict=True)
+    pi, pg_loss, out, _, _, metrics = call(advantages, pi_probs, mu_probs)
+    out.sum().backward()
+    # d(-A * r)/d(log pi) = -A * r below the cap; TMax's -A * min(r, cap).detach() * log pi gives -A * cap above it
+    ratio = torch.tensor(pi_probs) / torch.tensor(mu_probs)
+    expected = -torch.tensor(advantages) * ratio.clamp(max=RATIO_CAP)
+    assert torch.allclose(pi.grad, expected, rtol=1e-5)
+    assert torch.equal(metrics["dppo_ratio_capped_frac"], torch.tensor([1.0, 0, 0]))
+    assert torch.equal(metrics["dppo_masked_frac"], torch.zeros(3))
+
+
+def test_a_masked_token_over_the_cap_stays_masked():
+    # A > 0, r = 50, |pi - mu| = 0.49 > DELTA: masked, not merely capped
+    pi, _, out, _, _, metrics = call([1.0, 1.0], [0.5, 0.3], [0.01, 0.3])
+    out.sum().backward()
+    assert pi.grad[0] == 0
+    assert metrics["dppo_masked_frac"][0] == 1 and metrics["dppo_ratio_capped_frac"][0] == 0
 
 
 @pytest.mark.parametrize(

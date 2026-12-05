@@ -27,6 +27,8 @@ from miles_harbor.opensandbox_env import (  # noqa: E402
     RUN_LABEL,
     SANDBOX_TIMEOUT_S,
     OpenSandboxEnvironment,
+    Overlay,
+    dockerfile_overlay,
     joined_lines,
     redact,
     refuse_unreachable_agent_network,
@@ -493,9 +495,17 @@ def test_unrunnable_tasks_are_those_harbor_would_refuse_on_opensandbox(tmp_path,
             tmp_path / "allowlist", image + 'network_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n'
         ),
         "agent-off": write_task(tmp_path / "agent-off", image + '[agent]\nnetwork_mode = "no-network"\n'),
+        "overlay": write_task(tmp_path / "overlay", image + 'workdir = "/app"\n'),
+        "overlay-copy": write_task(tmp_path / "overlay-copy", image),
+        "overlay-workdir": write_task(tmp_path / "overlay-workdir", image),
     }
+    for name in ("overlay", "overlay-workdir"):
+        (tasks[name] / "environment" / "Dockerfile").write_text("FROM org/img\nRUN true\nWORKDIR /app\n")
+    (tasks["overlay-copy"] / "environment" / "Dockerfile").write_text("FROM org/img\nCOPY a /a\n")
     whys = unrunnable_tasks({}, tasks)
-    assert sorted(whys) == ["agent-off", "allowlist", "build", "compose"]
+    assert sorted(whys) == ["agent-off", "allowlist", "build", "compose", "overlay-copy", "overlay-workdir"]
+    assert "without a build: a COPY line" in whys["overlay-copy"]
+    assert "WORKDIR /app is not task.toml's" in whys["overlay-workdir"]
     assert "no environment.docker_image" in whys["build"] and "docker-compose" in whys["compose"]
     assert "allowlisted" in whys["allowlist"] and "agent phase" in whys["agent-off"]
     # no server: every task, said so; a domain kwarg is one
@@ -504,6 +514,76 @@ def test_unrunnable_tasks_are_those_harbor_would_refuse_on_opensandbox(tmp_path,
         "no OpenSandbox server: set OPENSANDBOX_ENDPOINT or OPENSANDBOX_DOMAIN"
     }
     assert unrunnable_tasks({"domain": "https://kw.test"}, {"ok": tasks["ok"]}) == {}
+
+
+# TMax v1.1's Dockerfile, as every one of its 13,565 tasks has it
+V11_IMAGE = "hamishi740/swerl-tmax-v3:618e344e0172"
+V11_RUN = "mkdir -p /workspace /output /logs/verifier /root && ([ -d /app ] || ln -sf /workspace /app)"
+V11_DOCKERFILE = f"FROM {V11_IMAGE}\nUSER root\nRUN {V11_RUN}\nWORKDIR /app\n"
+
+
+def test_a_dockerfile_of_run_lines_on_the_tasks_image_is_an_overlay():
+    assert dockerfile_overlay(V11_DOCKERFILE, V11_IMAGE) == Overlay(runs=((None, V11_RUN),), workdir="/app")
+    # a platform flag, comments, a continued line, each RUN in the WORKDIR then in effect
+    text = f"# c\nFROM --platform=linux/amd64 {V11_IMAGE}\n\nRUN a \\\n  && b\nWORKDIR /w\nRUN c\n"
+    assert dockerfile_overlay(text, V11_IMAGE) == Overlay(runs=((None, "a && b"), ("/w", "c")), workdir="/w")
+    needs_build = {
+        "FROM other/img:1\nRUN a\n": "FROM",
+        f"FROM {V11_IMAGE} AS base\n": "FROM",
+        f"FROM {V11_IMAGE}\nFROM {V11_IMAGE}\n": "FROM",
+        f"FROM {V11_IMAGE}\nCOPY x /x\n": "COPY",
+        f"FROM {V11_IMAGE}\nENV A=1\n": "ENV",
+        f"FROM {V11_IMAGE}\nUSER user\n": "USER user",
+        f'FROM {V11_IMAGE}\nRUN ["a"]\n': "exec form",
+        f"FROM {V11_IMAGE}\nRUN --mount=type=cache,target=/x a\n": "flags",
+        f"FROM {V11_IMAGE}\nRUN <<EOF\na\nEOF\n": "heredoc",
+        f"FROM {V11_IMAGE}\nWORKDIR app\n": "WORKDIR app",
+        f"FROM {V11_IMAGE}\nWORKDIR $HOME\n": "WORKDIR $HOME",
+        "": "no FROM",
+    }
+    for text, why in needs_build.items():
+        assert why in dockerfile_overlay(text, V11_IMAGE), text
+
+
+def overlay_env(tmp_path, dockerfile):
+    (tmp_path / "environment").mkdir(exist_ok=True)
+    (tmp_path / "environment" / "Dockerfile").write_text(dockerfile)
+    return OpenSandboxEnvironment(
+        environment_dir=tmp_path / "environment",
+        environment_name="t1",
+        session_id="s1",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(docker_image=V11_IMAGE, workdir="/app"),
+    )
+
+
+async def test_the_overlay_runs_as_root_before_harbor_makes_the_tasks_directories(
+    tmp_path, server, monkeypatch, sandboxes
+):
+    async def dirs(self, entries):
+        self.ran.append(("create_directories", [entry.path for entry in entries]))
+
+    monkeypatch.setattr(FakeSandbox, "nothing", dirs)
+    env = overlay_env(tmp_path, V11_DOCKERFILE.replace("WORKDIR /app", "WORKDIR /app\nRUN touch here"))
+    await env.start(force_build=False)
+    (sandbox,) = sandboxes
+    (run, opts), (run2, opts2), (made, paths) = sandbox.ran[:3]
+    # the image's own WORKDIR (none given), then the Dockerfile's; root's
+    assert (run, opts.working_directory, opts.uid) == (V11_RUN, None, 0)
+    assert (run2, opts2.working_directory, opts2.uid) == ("touch here", "/app", 0)
+    # only then Harbor's directories, /app among them: `[ -d /app ]` saw the image as it is
+    assert made == "create_directories" and "/app" in paths
+    # Harbor uploads no environment/ beside a Dockerfile: the agent's /app holds no Dockerfile
+    assert not any("Dockerfile" in str(command) for command, _ in sandbox.ran)
+
+
+async def test_a_failed_overlay_run_kills_the_sandbox_and_fails_the_start(tmp_path, server, sandboxes):
+    FakeSandbox.script = [execution(stderr=["mkdir: cannot create directory"], exit_code=1)]
+    env = overlay_env(tmp_path, V11_DOCKERFILE)
+    with pytest.raises(RuntimeError, match=r"RUN 'mkdir -p .* exited 1: mkdir: cannot create directory"):
+        await env.start(force_build=False)
+    (sandbox,) = sandboxes
+    assert sandbox.killed and sandbox.closed and len(sandbox.ran) == 1
 
 
 def test_the_agents_network_is_the_tasks_said_once(caplog):

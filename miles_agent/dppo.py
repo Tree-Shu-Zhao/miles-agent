@@ -6,6 +6,11 @@ where the sampled token's probability moved more than DELTA between mu and pi an
 (A > 0 and r > 1) or (A < 0 and r < 1). A masked token stays in the denominator (the token count), as miles keeps it:
 the hook's masks change the numerator alone (losses.py, rollout_mask_sums).
 
+The ratio is capped at RATIO_CAP as TMax caps it (--dppo_ratio_cap 10.0, compute_dppo_policy_loss): TMax's loss is the
+detached REINFORCE form -A * min(r, cap).detach() * log pi, whose gradient is -A * r * grad(log pi) below the cap (the
+same as -A * r) and -A * cap * grad(log pi) above it. Here a token with r > cap gets pg_loss * cap / r (r detached):
+the same gradient.
+
     --use-rollout-logprobs --eps-clip 1e6 --eps-clip-high 1e6 \\
     --get-mismatch-metrics --custom-tis-function-path miles_agent.dppo.dppo_binary_tv
 
@@ -21,6 +26,8 @@ import torch
 
 # TMax's threshold on |mu(y) - pi(y)| (qwen35_4b.sh --dppo_divergence_threshold 0.1)
 DELTA = 0.1
+# TMax's cap on the importance ratio's weight (qwen35_4b.sh --dppo_ratio_cap 10.0)
+RATIO_CAP = 10.0
 # eps_clip at least this: PPO's clip, which DPPO drops, is off
 NO_CLIP = 1e3
 
@@ -47,9 +54,13 @@ def dppo_binary_tv(
     loss = pg_loss.detach()
     away = ((loss < 0) & (ratio > 1)) | ((loss > 0) & (ratio < 1))
     masked = (tv > DELTA) & away
+    capped = ratio > RATIO_CAP
+    # above the cap the gradient's weight is cap, not r: scale -A * r by cap / r (detached)
+    scale = torch.where(capped, RATIO_CAP / ratio, torch.ones_like(ratio)) * (~masked).to(ratio.dtype)
     metrics = {
         "dppo_masked_frac": masked.float(),
         "dppo_tv": tv,
         "dppo_tv_over_frac": (tv > DELTA).float(),
+        "dppo_ratio_capped_frac": (capped & ~masked).float(),
     }
-    return pg_loss * (~masked).to(pg_loss.dtype), loss_masks, metrics
+    return pg_loss * scale.to(pg_loss.dtype), loss_masks, metrics

@@ -35,14 +35,20 @@ OpenSandbox server needs.
   told as a connect failure first, ProxyConnectFailures: the SDK retries a ProxyError on idempotent methods alone),
   and on a command by ``exec`` itself (the SDK's command stream bypasses its retry wrapper), waiting
   EXEC_RETRY_BACKOFF_S between attempts within OPENSANDBOX_EXEC_RETRY_S seconds of the first (default EXEC_RETRY_S;
-  0: no retry), each counted as ``exec_pre_send_<error>`` in the OPENSANDBOX_RETRY lines.
+  0: no retry), each counted as ``exec_pre_send_<error>`` in the OPENSANDBOX_RETRY lines;
+- a task with both ``environment.docker_image`` and an ``environment/Dockerfile`` that only adds RUN lines to that
+  image (dockerfile_overlay: FROM the task's image, then RUN, WORKDIR and ``USER root`` lines; TMax v1.1's, which makes
+  /workspace, /logs/verifier and an /app linked to /workspace when the image has none) gets them as Docker would
+  have run them on a build: in the created sandbox, as root, each in the WORKDIR then in effect (the image's own
+  before any), and before Harbor's start makes the task's workdir (which would turn ``[ -d /app ]`` true). A RUN
+  that fails kills the sandbox and fails the trial's start, as a failed build would.
 
 The trial server's hooks (trial_server.Backend): ``unrunnable_tasks`` stops the server on a task OpenSandbox cannot
-run (one image, prebuilt: no Dockerfile build, no compose; a network it keeps from create to delete: public or none,
-the agent's and the verifier's phases the environment's) or on a missing server; ``refuse_unreachable_agent_network``
-warns that ``agent_network=endpoint`` is not enforced (the agent keeps the task's network: a sandbox's egress is set
-as it is created, and no runtime rule opens it again); a harness inside the sandbox reaches its endpoint only if it is
-public.
+run (one image, prebuilt: no compose, and no Dockerfile but an overlay; a network it keeps from create to delete:
+public or none, the agent's and the verifier's phases the environment's) or on a missing server;
+``refuse_unreachable_agent_network`` warns that ``agent_network=endpoint`` is not enforced (the agent keeps the
+task's network: a sandbox's egress is set as it is created, and no runtime rule opens it again); a harness inside the
+sandbox reaches its endpoint only if it is public.
 
     python -m miles_harbor.opensandbox_env check [--image ubuntu:24.04]   # the server, the key, a command's round trip
     python -m miles_harbor.opensandbox_env sweep --run <RUN_TAG> [--dry-run]   # kill a run's sandboxes
@@ -99,6 +105,9 @@ RUN_LABEL = "miles-harbor-run"
 # kills in flight at once in a sweep: a run's sandboxes go within the grace a launcher's cleanup gets before a kill
 SWEEP_CONCURRENCY = 16
 COMPOSE_FILES = ("docker-compose.yaml", "docker-compose.yml")
+DOCKERFILE = "Dockerfile"
+# one overlay RUN line's limit (v1.1's is a mkdir and a link)
+OVERLAY_RUN_TIMEOUT_S = 600
 CHECK_OUTPUT = "a\n\nb\n"  # printf's: two lines around an empty one
 
 
@@ -315,6 +324,57 @@ def connection_config(
     return ConnectionConfig(**fields, transport=transport, disable_metrics=True), transport
 
 
+@dataclasses.dataclass(frozen=True)
+class Overlay:
+    """What a Dockerfile adds to its FROM image: its RUN lines, each with the WORKDIR in effect (None: the image's
+    own), and the WORKDIR it ends in (None: none set)."""
+
+    runs: tuple[tuple[str | None, str], ...]
+    workdir: str | None
+
+
+def dockerfile_overlay(text: str, image: str) -> Overlay | str:
+    """The overlay ``text`` (a Dockerfile) puts on ``image``, or why it needs a build: anything but ``FROM image``
+    first (a --platform flag allowed), then shell-form RUN lines, absolute WORKDIRs and ``USER root``."""
+    lines, pending = [], ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not pending and (not line or line.startswith("#")):
+            continue
+        if line.endswith("\\"):
+            pending += line[:-1]
+            continue
+        lines.append(pending + line)
+        pending = ""
+    if pending:
+        lines.append(pending)
+    runs: list[tuple[str | None, str]] = []
+    workdir: str | None = None
+    for i, line in enumerate(lines):
+        keyword, _, rest = line.partition(" ")
+        keyword, rest = keyword.upper(), rest.strip()
+        if i == 0 or keyword == "FROM":
+            words = [w for w in rest.split() if not w.startswith("--platform=")]
+            if keyword != "FROM" or i != 0 or words != [image]:
+                return f"its first line is not FROM {image} alone (one stage, the task's docker_image)"
+        elif keyword == "RUN":
+            if rest.startswith(("[", "--")) or "<<" in rest:
+                return "a RUN line in exec form, with flags or a heredoc"
+            runs.append((workdir, rest))
+        elif keyword == "WORKDIR":
+            if not rest.startswith("/") or "$" in rest:
+                return f"WORKDIR {rest} (not an absolute path without variables)"
+            workdir = rest
+        elif keyword == "USER":
+            if rest not in ("root", "0", "root:root", "0:0"):
+                return f"USER {rest} (its RUN lines run as root)"
+        else:
+            return f"a {keyword} line"
+    if not lines:
+        return "no FROM line"
+    return Overlay(runs=tuple(runs), workdir=workdir)
+
+
 class OpenSandboxEnvironment(HarborOpenSandboxEnvironment):
     """Harbor's OpenSandboxEnvironment, its server from the environment (the module's docstring says what else)."""
 
@@ -374,9 +434,35 @@ class OpenSandboxEnvironment(HarborOpenSandboxEnvironment):
         # Harbor's create (its three attempts and the readiness wait) holds one of the process's create slots
         slots = create_slots()
         if slots is None:
-            return await super()._create_sandbox(sdk)
-        async with slots:
-            return await super()._create_sandbox(sdk)
+            sandbox = await super()._create_sandbox(sdk)
+        else:
+            async with slots:
+                sandbox = await super()._create_sandbox(sdk)
+        # the Dockerfile's RUN lines, before Harbor's start makes the task's directories (module docstring)
+        await self._apply_overlay(sdk, sandbox)
+        return sandbox
+
+    async def _apply_overlay(self, sdk: dict[str, Any], sandbox: Any) -> None:
+        dockerfile = self.environment_dir / DOCKERFILE
+        if not dockerfile.is_file():
+            return
+        overlay = dockerfile_overlay(dockerfile.read_text(), self.task_env_config.docker_image or "")
+        try:
+            if isinstance(overlay, str):
+                raise ValueError(f"OpenSandbox: {dockerfile} needs a build: {overlay}")
+            for cwd, command in overlay.runs:
+                opts = self._build_run_command_opts(sdk, cwd or "/", None, OVERLAY_RUN_TIMEOUT_S, "root")
+                # no WORKDIR yet: the image's own, as execd runs a command given none
+                opts = opts.model_copy(update={"working_directory": cwd})
+                result = await self._run(sandbox, command, opts, OVERLAY_RUN_TIMEOUT_S)
+                if result.return_code != 0:
+                    raise RuntimeError(
+                        f"OpenSandbox: the Dockerfile's RUN {command!r} exited {result.return_code}: "
+                        f"{(result.stderr or result.stdout).strip()[-2000:]}"
+                    )
+        except BaseException:
+            await self._safe_kill(sandbox)
+            raise
 
     async def stop(self, delete: bool) -> None:
         try:
@@ -399,12 +485,16 @@ class OpenSandboxEnvironment(HarborOpenSandboxEnvironment):
             raise RuntimeError("Sandbox not found. Please start the environment first.")
         sdk = self._load_opensandbox()
         opts = self._build_run_command_opts(sdk, cwd, self._merge_env(env), timeout_sec, user)
+        return await self._run(self._sandbox, command, opts, timeout_sec)
+
+    async def _run(self, sandbox: Any, command: str, opts: Any, timeout_sec: int | None) -> ExecResult:
+        """``command`` in ``sandbox`` with ``opts``: exec's retries, output and timeout (exec's comment)."""
         timed_out = f"Command timed out after {timeout_sec} seconds"
         first = time.monotonic()
         retries = 0
         while True:
             started = time.monotonic()
-            run = self._sandbox.commands.run(command, opts=opts)
+            run = sandbox.commands.run(command, opts=opts)
             try:
                 execution = await (run if timeout_sec is None else asyncio.wait_for(run, timeout_sec + STREAM_GRACE_S))
                 break
@@ -440,6 +530,13 @@ def why_unrunnable(task_dir: Path) -> str | None:
     config = TaskConfig.model_validate_toml((task_dir / "task.toml").read_text())
     if not config.environment.docker_image:
         return "no environment.docker_image (OpenSandbox builds no Dockerfile)"
+    if (environment / DOCKERFILE).is_file():
+        overlay = dockerfile_overlay((environment / DOCKERFILE).read_text(), config.environment.docker_image)
+        if isinstance(overlay, str):
+            return f"a Dockerfile OpenSandbox cannot apply without a build: {overlay}"
+        if overlay.workdir not in (None, config.environment.workdir):
+            # Harbor runs commands in task.toml's workdir, else the image's: the Dockerfile's WORKDIR would be lost
+            return f"the Dockerfile's WORKDIR {overlay.workdir} is not task.toml's environment.workdir"
     baseline = config.environment.resolve_baseline()
     if baseline.network_mode == NetworkMode.ALLOWLIST:
         return "an allowlisted network (OpenSandbox enforces public or none)"

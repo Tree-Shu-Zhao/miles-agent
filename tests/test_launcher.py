@@ -1659,8 +1659,8 @@ def test_tmax_recipe_is_tmaxs_science_on_the_launch_platform(stubs):
     assert cap["train_script"] == "train_async.py" and "--fully-async" in tokens
     assert (_flag(cap, "--actor-num-nodes"), _flag(cap, "--actor-num-gpus-per-node")) == ("1", "8")
     assert _flag(cap, "--rollout-num-gpus") == "24" and _flag(cap, "--rollout-num-gpus-per-engine") == "1"
-    # no staleness cap unless max_weight_staleness > 0
-    assert "--max-weight-staleness" not in tokens and _flag(cap, "--async-max-concurrent-samples") == "512"
+    # TMax's staleness cap of 4 weight versions by default
+    assert _flag(cap, "--max-weight-staleness") == "4" and _flag(cap, "--async-max-concurrent-samples") == "512"
     # 8 prompts x 32 samples, one optimizer step a batch, 500 steps
     batch = int(_flag(cap, "--rollout-batch-size")) * int(_flag(cap, "--n-samples-per-prompt"))
     assert (batch, _flag(cap, "--global-batch-size"), _flag(cap, "--num-rollout")) == (256, "256", "500")
@@ -1696,9 +1696,10 @@ def test_tmax_recipe_is_tmaxs_science_on_the_launch_platform(stubs):
     assert argv[argv.index("--apply-chat-template-kwargs") + 1] == '{"enable_thinking": true}'
     assert _flag(cap, "--sglang-tool-call-parser") == "qwen3_coder"
     assert {"--sglang-enable-fp32-lm-head", "--fp32-lm-head", "--observe-training-entropy"} <= set(tokens)
-    mod.execute(mod.ScriptArgs(run_tag="t", fp32_lm_head=False, max_weight_staleness=4))
+    mod.execute(mod.ScriptArgs(run_tag="t", fp32_lm_head=False, max_weight_staleness=0))
     assert not {"--fp32-lm-head", "--observe-training-entropy"} & set(_tokens(dict(CAPTURED)))
-    assert _flag(CAPTURED, "--max-weight-staleness") == "4" and "--sglang-enable-fp32-lm-head" in _tokens(CAPTURED)
+    # 0 = no cap: the flag is left out
+    assert "--max-weight-staleness" not in _tokens(CAPTURED) and "--sglang-enable-fp32-lm-head" in _tokens(CAPTURED)
     # the engines' attention: trtllm_mha in 64-token pages; "" leaves sglang's pick
     assert (_flag(cap, "--sglang-attention-backend"), _flag(cap, "--sglang-page-size")) == ("trtllm_mha", "64")
     mod.execute(mod.ScriptArgs(run_tag="t", attention_backend=""))
