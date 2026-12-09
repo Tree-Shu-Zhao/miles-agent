@@ -236,7 +236,7 @@ reads `tensor_model_parallel_size` / `context_parallel_size` without a default
 and also refuses `--log-probs-backend fused`, a critic (the hook would replace
 its value head; checked on `--advantage-estimator ppo`, since miles derives
 `use_critic` later in miles_validate_args: reading `args.use_critic` raised
-AttributeError on every run, found by the tmax smoke on nsc-svg, 2026-12-04)
+AttributeError on every run, found by a tmax smoke, 2026-12-04)
 and `--loss-type score_centering` (its `map_logit_rows` needs
 whole-vocabulary logit rows). Upstream main (after v0.2.0) has
 `--log-probs-backend fused_lm_head` on the same `output_processor` hook, but
