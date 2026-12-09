@@ -1,34 +1,16 @@
 """Build Miles prompt data for the alfworld_env environment from $ALFWORLD_DATA.
 
-Pure filesystem walk over the ALFWorld game files — no alfworld/textworld
-imports, so it runs under the bare container python3 (those packages live
-only in the resources-server venv). The env server re-resolves
-metadata.game_file under its own $ALFWORLD_DATA at /reset time, so the path
-is stored RELATIVE to --data-root: prep host and serving host need not share
-a layout.
+A pure filesystem walk (no alfworld/textworld imports), so it runs under the bare container python3. game_file is
+stored relative to --data-root; the env server resolves it under its own $ALFWORLD_DATA. Games marked
+"solvable": false are skipped. The prompt is prompts/alfworld/<--prompt>.py rendered for --model, so its example act
+call is that model family's markup and the job builds the rows per run.
 
-The prompt is prompts/alfworld/<--prompt>.py (default "default"; prompts/README.md),
-rendered for --model (the HF checkpoint dir) by miles_agent/prompts.py: its example
-act call is the policy model's own tool-call markup, so the rows belong to that
-model family and the job builds them per run.
-
-Miles row (consumed with --prompt-data ... --input-key prompt --metadata-key
-metadata; actions travel as calls to the `act` tool declared per row — the
-engine's tool-call parser turns them into structured tool_calls, and the
-alfworld_env server reads arguments["command"], no text parsing anywhere):
-    {"prompt": <the rendered prompt's messages>,
-     "metadata": {"tools": [ACT_TOOL], "game_file": ...,
-                  "max_episode_steps": ...,
-                  "data_source": "alfworld/<task_type>", "split": ...}}
-
-Layout: json_2.1.1/<split>/<task_type>-<params...>/<trial_id>/game.tw-pddl.
-Games whose game.tw-pddl carries "solvable": false are skipped (the oracle
-planner failed on them; they cannot yield reward 1.0).
+Row: {"prompt": <messages>,
+      "metadata": {"tools": [ACT_TOOL], "game_file", "max_episode_steps", "data_source", "split"}}
 
 Outputs:
     alfworld_train.jsonl    train split
-    alfworld_eval274.jsonl  valid_seen rows FIRST, then valid_unseen — the
-                            eval slice offsets in run.py index into this order
+    alfworld_eval274.jsonl  valid_seen rows FIRST, then valid_unseen (run.py's eval slices index into this order)
 """
 
 import argparse

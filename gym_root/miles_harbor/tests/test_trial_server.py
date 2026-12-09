@@ -332,7 +332,7 @@ def test_the_reward_is_the_verifiers():
         (None, Outcome("LimitsExceeded", False, 30), "limit"),
         (None, Outcome("step_limit", False, 64), "limit"),
         (None, Outcome("context", False, 20), "context"),
-        (None, Outcome("no_tool_call", False, 2), "no_tool_call"),
+        (None, Outcome("command_timeout", False, 2), "command_timeout"),
         ("NonZeroAgentExitCodeError", Outcome("BadRequestError", False, 3), "error"),
         (None, Outcome(None, False, None), "error"),
         # Harbor stopped the agent: whatever its trajectory last said
@@ -343,7 +343,7 @@ def test_how_the_agent_ended_is_one_exit_and_its_error_flag(exception, outcome, 
     metrics = episode_metrics(harbor_result(exception=exception), outcome)
     exits = {key.removeprefix("exit_"): value for key, value in metrics.items() if key.startswith("exit_")}
     assert exits == {
-        name: float(name == ended) for name in ("submitted", "limit", "context", "no_tool_call", "timeout", "error")
+        name: float(name == ended) for name in ("submitted", "limit", "context", "command_timeout", "timeout", "error")
     }
     assert metrics["agent_error"] == float(ended != "submitted")
     assert metrics["agent_s"] == 100.0 and metrics["env_setup_s"] == 3.0 and metrics["verifier_s"] == 20.0

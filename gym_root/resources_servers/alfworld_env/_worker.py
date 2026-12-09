@@ -1,56 +1,15 @@
-"""Process backend for TextWorld envs (the ProcessPoolBackend pattern of the author's earlier environment code).
+"""Process backend for TextWorld envs: worker processes over ``agent_utils.procslots``, each hosting many envs.
 
-Why processes: fast_downward's pure-python PDDL->SAS translate runs on every
-env load/reset, is GIL-bound (~seconds each) and full of module globals, so
-in-process loads must serialize on TW_LOAD_LOCK — a synchronized wave of N
-resets drains in N * load_time and blows past the trainer's /run timeout
-(livelock evidence: 2026-08-31, 512-session waves). Worker
-processes each own an interpreter: loads parallelize num_workers-ways with no
-lock at all.
-
-Two halves, one module, both thin wrappers over ``agent_utils.procslots``
-(the process-slot machinery shared with the WebShop engine tier):
-
-- Child side: ``env_worker_main`` (spawn target) — ``procslots.serve_loop``
-  with load/reset/step/close handlers, hosting many envs (env_id -> env).
-  Single-threaded means strictly sequential env ops, so the thread-unsafety
-  that forces TW_LOAD_LOCK in-process needs no locking here. ``make_env``
-  (the real TextWorld factory) lives here too. NOTE: because the production
-  entrypoint is ``python app.py``, multiprocessing's __mp_main__ fixup
-  re-executes app.py's module body in every child (~4 s / ~100 MB for the
-  fastapi/nemo_gym/ray imports, once per worker) — harmless but not free;
-  the factory's own textworld/alfworld imports stay lazy until the first load.
-
-- Parent side: ``WorkerPool`` / ``RemoteEnv``, an ASYNC facade over
-  ``ProcSlots``. Every op on worker i executes on worker i's dedicated
-  single-thread executor (which is also what serializes its pipe — no
-  per-worker lock), and callers await the future without holding any shared
-  thread. A wedged worker therefore stalls only its own ops; steps/loads on
-  the other workers keep flowing, and the event loop never blocks. (v1 of
-  this module dispatched blocking calls onto the server's shared executor;
-  one wedged worker then pinned every thread for env_call_timeout_s,
-  stalling all sessions server-wide.)
-
-Failure model (see procslots for the mechanics): an op exceeding
-call_timeout_s, or a dead pipe, kills and respawns the worker (SIGKILL — it
-may be wedged in C code). Every env resident in that worker is gone; the
-generation counter makes stale RemoteEnv handles raise EnvWorkerDied instead
-of touching a stranger's env after the respawn. Sessions discover the loss on
-their next op: 500 -> the agent reports env_metrics.run_transport_failed and
-the recipe's dynamic-sampling filter
-(miles_agent.dapo_filter.check_no_aborted_no_transport_failure) drops the
-group so it is re-sampled, never trained as reward 0.
-Parked pool handles die lazily via the broken-env fallback in app.py's
-reset(). Ops that fail while the worker stays alive (bad game file, env
-exception) raise EnvWorkerError and cost nothing else. A worker whose
-replacement fails to boot is parked and retried periodically by procslots'
-revive thread; a load that hits a parked worker fails fast (app.py's reset
-retries once, landing elsewhere).
-
-Boot handshake: each child sends one ready message before serving; spawn
-waits for it, so a deploy/venv breakage that kills children during bootstrap
-fails the pool construction loudly with the real cause instead of degrading
-into a silent per-op respawn storm.
+Why processes: fast_downward's PDDL translate runs on every load/reset, is GIL-bound and full of module globals, so
+in-process loads serialize on TW_LOAD_LOCK and a 512-session reset wave outran the trainer's /run timeout. Each worker
+has its own interpreter, so loads run num_workers-ways in parallel with no lock.
+- Child: ``env_worker_main`` (spawn target), ``procslots.serve_loop`` with load/reset/step/close handlers; ``make_env``
+  is the real TextWorld factory. The entry is ``python app.py``, so each child re-runs app.py's imports once (~4 s).
+- Parent: ``WorkerPool`` / ``RemoteEnv``, an async facade over ``ProcSlots``; a wedged worker stalls only its own ops.
+- Failure: a timed-out op or a dead pipe respawns the worker and its envs are gone; stale handles raise
+  EnvWorkerDied (500 -> ``run_transport_failed`` -> the DAPO filter drops the group). An op that fails in a live
+  worker raises EnvWorkerError. A worker that fails to reboot is parked and retried by procslots; app.py's reset
+  retries once, landing elsewhere.
 """
 
 import importlib

@@ -1,25 +1,13 @@
 """Hand FlashAttention 4 its own spelling of an unbounded attention window, at Transformer Engine's FA4 call sites.
 
-Wired as miles' Megatron init hook (--custom-megatron-init-path, launcher.misc_args): every train actor runs it once
+Wired as miles' Megatron init hook (--custom-megatron-init-path, launcher.misc_args): it runs once per train actor
 after Megatron's init, before the model is built.
 
-Why. TE spells an unbounded window side -1 and passes its causal window (-1, 0) to FA4 together with causal=True.
-FA4 spells an unbounded side None. Since flash-attn-4 4.0.0b30 (Dao-AILab/flash-attention#2490) FA4 clears a negative
-window only when both sides are negative, so (-1, 0) resolves to a local window with left bound -1. That band is
-[row + 1, row], so it is empty:
-
-- the forward is wrong (all zeros on sm_120; wrong but nonzero on SM100);
-- the SM100 head_dim=256 backward refuses local attention ("SM100 backward with head_dim=256 does not support local
-  attention").
-
-Qwen3.5's full-attention layers have head_dim 256: the first train step under the miles v0.2.0 image crashed
-there (2026-12-04). Upstream: radixark/miles#4735 (issue), radixark/miles#4465 (the same wrapper inside miles, open),
-TransformerEngine#3540 (TE's fix), radixark/TransformerEngine 6d8b505 (its backport).
-
-The translation is exact. In TE a negative side always means "unbounded" (check_set_window_size). Non-negative sides
-(real sliding windows) pass through unchanged, and other FA4 callers keep FA4's own semantics. On a TE that already
-translates, the wrapper sees None sides and passes them on, and it never wraps twice. Without TE, or with a TE that has
-no FA4 entry points, it does nothing. Drop it once every image the project runs ships a TE with the backport.
+TE passes its causal window as (-1, 0) with causal=True. Since flash-attn-4 4.0.0b30, FA4 reads that as a local
+window with left bound -1, an empty band: the forward is wrong, and SM100's head_dim=256 backward (Qwen3.5's
+full-attention layers) refuses it. This wrapper turns TE's negative sides into FA4's None, which is exact. Real
+sliding windows and other FA4 callers are untouched; a TE that already translates is a no-op, and it never wraps
+twice. Upstream: radixark/miles#4735, TransformerEngine#3540. Drop it once every image ships TE's fix.
 """
 
 import functools

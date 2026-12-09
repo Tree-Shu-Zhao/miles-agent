@@ -1,28 +1,10 @@
-"""Fake engine factory resolved INSIDE spawn'd worker processes (tests only).
+"""Fake engine factory loaded inside spawned worker processes (tests only).
 
-The worker pool resolves build_engine/make_env/step_env/drop_engine_state via
-``EngineConfig.factory_module`` (importlib) precisely so tests can substitute a
-fake stack that carries no pyserini/JVM/spaCy — monkeypatching cannot cross the
-spawn boundary, but a module name can. Importable top-level because pytest puts
-tests/ on sys.path and spawn children inherit it (see conftest.py).
-
-The engine's ``goals`` is a LIST of deterministic goal dicts (``fake_goal``)
-with every ``agent_utils.webshop_goals.GOAL_FIELDS`` key populated, so the host
-computes real content ids over it and tests can address goals by goal_id
-exactly as the frozen dataset does. ``make_env`` still takes the list index
-(the host resolves ids before calling it).
-
-Failure modes are scripted by SENTINEL goal indices (above the real small
-catalog's 6910 so a legitimate goal can never trip them, but inside the fake
-engine's goal count so the parent-side range check lets them through):
-  GOAL_HANG blocks past any test timeout, GOAL_DIE kills the worker outright,
-  GOAL_BOOM raises inside make_env (worker survives). A build failure is keyed
-  off a ``BUILD-BOOM`` substring in the vendored path (permanent) or a ``BOOM``
-  marker FILE inside it (toggle it to script "respawn fails, later succeeds");
-  a ``SKEW`` marker file makes every process build a DIFFERENT goal list (the
-  pool must refuse to boot on disagreeing goal-set digests).
-Per-step: action ``"explode"`` raises inside step_env (session survives).
-Terminal: ``"click[buy now]"`` ends the episode with task_score 1.0 / won.
+The pool loads its engine functions by module name (``EngineConfig.factory_module``) because monkeypatching cannot
+cross the spawn boundary. The goals are deterministic dicts with every ``GOAL_FIELDS`` key, so real goal_ids work.
+Scripted failures, by sentinel goal index: GOAL_HANG blocks, GOAL_DIE kills the worker, GOAL_BOOM raises in make_env.
+A ``BUILD-BOOM`` vendored path or a ``BOOM`` marker file fails the build; a ``SKEW`` marker gives each process a
+different goal list. Action ``"explode"`` raises in step_env; ``"click[buy now]"`` ends the episode with a win.
 """
 
 import os

@@ -1,24 +1,11 @@
-"""Observation / admissible-action formatting for the WebShop episode.
+"""Observation / admissible-action formatting for the WebShop episode (the adapter's side; the engine owns mechanics).
 
-Training-semantics presentation for the WebShop episode (the webshop_env
-adapter owns this; the py3.10 engine owns env mechanics). Wording follows the
-TCOD WebShop protocol (trinity/common/workflows/envs/TCOD/webshop/utils.py,
-itself the verl-agent template): ``Your current observation is: <page>.`` /
-``You are now at step k and your current observation is: <page>.`` followed by
-``Your admissible actions of the current situation are: [ ... ]`` with one
-``search[<query>]`` / ``click[<button>]`` command per line, and TCOD's exact
-error sentences for a non-admissible command. Act-tool command extraction is
-the shared ``agent_utils.session_gym.extract_command``.
-
-Two page renderings are understood (``observation_mode``, must match the
-engine's --observation-mode):
-
-- ``text_rich`` (TCOD / original WebShop baselines): one visible text per
-  line, buttons as ``[button] X [button_]``; the page is passed through
-  verbatim (TCOD's ``format_observation`` = ``strip()``), instruction included.
-- ``text`` (verl-agent): ``[SEP]``-joined; everything up to and including the
-  instruction is stripped and the remaining parts are single-quoted (byte-
-  compatible with the verl-agent text env).
+Wording follows TCOD's WebShop protocol (itself verl-agent's template): ``Your current observation is: <page>.`` /
+``You are now at step k and your current observation is: <page>.``, then ``Your admissible actions of the current
+situation are: [ ... ]`` with one ``search[...]`` / ``click[...]`` per line, and TCOD's error sentences for a
+non-admissible command. Two page renderings (``observation_mode``, must match the engine's --observation-mode):
+``text_rich`` (TCOD / original WebShop, passed through verbatim) and ``text`` (verl-agent: ``[SEP]``-joined, the
+instruction stripped, the parts single-quoted).
 """
 
 import re

@@ -1,50 +1,31 @@
-"""TMax's harness (AllenAI, arXiv 2606.23321): the "vanillux" bash agent its RL ran in, open-instruct's
-swerl_vanillux_sandbox (hamishivi/tmax @6d3d606c, training/open-instruct/open_instruct/environments/), as a Harbor
-agent that runs beside the sandbox and works in it through Harbor's environment.exec:
+"""TMax's harness (arXiv 2606.23321): the "vanillux" bash agent its RL ran in (open-instruct's swerl_vanillux_sandbox,
+hamishivi/tmax @6d3d606c), as a Harbor agent that runs beside the sandbox and works in it through environment.exec.
 
     agents: [{import_path: "miles_harbor.vanillux:VanilluxAgent", model_name: ..., kwargs: {...}}]
 
 What the model sees is TMax's training environment's, verbatim:
-- the system prompt and the first user message: its vanillux_prompts.yaml (mini-swe-agent v2.2.x's, for a native
-  tool call), the task's instruction in ``instance_template``;
-- one tool, ``bash``, its schema the environment's (_BASH_TOOL);
-- a persistent shell: each command runs in a fresh ``bash`` through a wrapper that sources the last command's
-  exported environment and cds to its directory, and saves both after it (cwd /app to begin with, linked to
-  /workspace when the image has no /app); ``timeout --signal=TERM --kill-after=10 <command_timeout>`` around it, a
-  timeout told as ``Command timed out after <n>s.``;
-- an observation: the output, its stdout then its stderr after a newline, the timeout notice leading stderr (head and
-  tail 5,000 characters with mini-swe-agent's too-long hint past 10,000), ``(no output)`` for none, then
-  ``(exit_code=N)``; a command with a NUL byte, which no process takes as an argument
-  (TMax's docker exec raised on it), gets what TMax's rollout answers a step that raised, ``Step 'bash' failed:
-  <error>. Args: <arguments>``, and the episode goes on;
-- every ``bash`` call of a reply runs, in order, each one step, as TMax's rollout runs a reply's calls (its
-  process_request); a reply without one (no call, calls of another tool, arguments that are no JSON object) ends
-  the episode, as TMax trains (format-error feedback off). ``format_error_feedback`` instead answers it with the
-  format-error message, as TMax's evaluation agent (Vanillux2Agent) does, up to ``max_format_errors`` in a row: a
-  user message for a reply without a call, a tool message for another tool's call (the reply's ``bash`` calls run
-  after it); each such answer counts as a step;
-- ``echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`` in a command's output submits: the agent stops and Harbor's
-  verifier runs the task's tests in the same sandbox (TMax runs them then too, never before: the tests are not in
-  the sandbox while the agent works). TMax scores an episode that never submitted 0; Harbor grades every run, so a
-  rollout that wants TMax's rule asks the trial server for it (reward_requires_submit);
-- at most ``max_steps`` steps (TMax: 64 tool calls; a reply's calls past the limit do not run), each reply at most
-  ``max_tokens`` (16,384), the replies and tool output after the first prompt at most ``max_response_tokens``
-  (65,536) and the whole conversation at most ``max_context_tokens`` (67,584: a 2,048-token prompt and the 65,536):
-  each call's max_tokens is what the budgets have left, the conversation's tokens counted from the server's usage
-  and the new observations' estimated (UTF-8 bytes / OBS_BYTES_PER_TOKEN, an overestimate), and the episode ends
-  once less than MIN_REPLY_TOKENS is left, or the server refuses a request as too long.
+- its system prompt and first user message (vanillux_prompts.yaml) and one tool, ``bash`` (_BASH_TOOL);
+- a persistent shell: each command runs in a fresh bash that restores the last command's exported env and cwd
+  (/app to begin with), under ``timeout --signal=TERM --kill-after=10 <command_timeout>``;
+- TMax v1.1's rollout (@57a155ac): each reply is one step and only its first tool call runs; a first call that is no
+  valid ``bash`` call gets the format-error message (a user message) and the episode goes on; a command past its
+  timeout ends the episode unsubmitted (exit ``command_timeout``, reward 0), while a command's own exit 124 is just
+  its exit code (EXIT_MARK_PREFIX);
+- the observation: stdout then stderr (mini-swe-agent's head/tail cut past 10,000 characters), then
+  ``(exit_code=N)``; a command with a NUL byte gets TMax's ``Step 'bash' failed: ...`` and the episode goes on;
+- ``echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`` submits and Harbor's verifier runs the tests; TMax's 0 for no submit
+  is the trial server's ``reward_requires_submit``;
+- budgets (TMax's): ``max_steps`` 64, ``max_tokens`` 16,384 a reply, ``max_response_tokens`` 65,536,
+  ``max_context_tokens`` 67,584; new observations' tokens are overestimated (OBS_BYTES_PER_TOKEN), and the episode
+  ends once less than MIN_REPLY_TOKENS is left or the server refuses a request as too long.
 
-Where it can differ from TMax's training environment: a backend whose exec gives one stream (Harbor's docker
-environment, as docker compose exec gives it: stderr in stdout) shows stdout and stderr interleaved as written, the
-timeout notice after them; one that gives them apart, as TMax's docker exec did (OpenSandbox), shows TMax's.
+Where it can differ from TMax's: a backend whose exec merges stderr into stdout (Harbor's docker environment) shows
+them interleaved; one that keeps them apart (OpenSandbox) shows TMax's layout.
 
-The model is called at the server Harbor's agent config names (its env: OPENAI_BASE_URL, OPENAI_API_KEY; the
-model_name as the server knows it), through the OpenAI client, from this process: the env is not exported into the
-sandbox's commands, and the sandbox gets no way to the server (the trial server's agent_network). Each reply goes back
-into the conversation as the server returned it (content, reasoning_content, tool_calls), so a session server's
-token-in/token-out history continues. Sampling the call leaves unset (``temperature`` / ``top_p`` None) is the
-server's: a training rollout's session server samples as the run does. Its run is in ``<logs>/vanillux.json`` (how it
-ended, its steps, tokens) and ``<logs>/trajectory.json`` (the messages), which ``outcome`` reads.
+The model is called from this process through the OpenAI client (OPENAI_BASE_URL, OPENAI_API_KEY; never exported
+into the sandbox). Each reply goes back into the conversation as returned, so a session server's token history
+continues; sampling left unset is the server's. The run is logged to ``<logs>/vanillux.json`` and
+``<logs>/trajectory.json``, which ``outcome`` reads.
 """
 
 from __future__ import annotations
@@ -54,6 +35,7 @@ import json
 import logging
 import shlex
 import time
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -67,7 +49,7 @@ from miles_harbor.harness_api import Endpoint, Outcome
 
 logger = logging.getLogger(__name__)
 
-VERSION = "tmax-6d3d606c+miles2"
+VERSION = "tmax-6d3d606c+miles3"
 SUBMIT_MARKER = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 
 # vanillux_prompts.yaml (open_instruct/environments), verbatim; the training system prompt
@@ -197,6 +179,9 @@ PREPARE = (
     f"cat > {shlex.quote(WRAPPER_PATH)} <<'VANILLUX_WRAPPER_EOF'\n{WRAPPER}VANILLUX_WRAPPER_EOF\n"
     f"chmod +x {shlex.quote(WRAPPER_PATH)}"
 )
+# a step's mark (this, then the step's own id): "124" in it when the command exited 124 of itself, none when its
+# timeout killed it (swerl_vanillux_sandbox's exit_status_path, @57a155ac)
+EXIT_MARK_PREFIX = "/tmp/.swerl_vanillux_exit."
 
 # the context budget: an observation's tokens are estimated from its UTF-8 bytes (Qwen's tokenizer gives ~3-4 bytes a
 # token for English and code; 2.5 overestimates), the request's template tokens around it, the least reply worth asking
@@ -240,33 +225,39 @@ def step_failed(error: str, args: Mapping[str, Any]) -> str:
     return f"Step 'bash' failed: {error}. Args: {dict(args)}"
 
 
-def bash_command(command: str, timeout_s: int) -> str:
-    """The sandbox command of one step: the wrapper under ``timeout``, as swerl_vanillux_sandbox runs it."""
-    inner = f"bash {shlex.quote(WRAPPER_PATH)} {shlex.quote(command)}"
-    return f"timeout --signal=TERM --kill-after=10 {timeout_s} bash -c {shlex.quote(inner)}"
+def bash_command(command: str, timeout_s: int, mark: str) -> str:
+    """The sandbox command of one step: the wrapper under ``timeout``, as swerl_vanillux_sandbox runs it, from a shell
+    that writes ``mark`` once the wrapper exits 124 of itself. ``timeout`` sends its TERM to its whole process group:
+    that shell dies of it before it could write one, so a timeout leaves no mark."""
+    inner = (
+        f'bash {shlex.quote(WRAPPER_PATH)} "$1"; _ec=$?; '
+        f'[ "$_ec" -ne 124 ] || echo 124 > {shlex.quote(mark)}; exit "$_ec"'
+    )
+    return f"timeout --signal=TERM --kill-after=10 {timeout_s} bash -c {shlex.quote(inner)} _ {shlex.quote(command)}"
 
 
-def tool_calls(message: Mapping[str, Any]) -> tuple[list[tuple[str | None, dict]], list[tuple[str | None, str]]]:
-    """A reply's steps: its ``bash`` calls in order, (call id, arguments) each, and its calls of other tools, (call id,
-    name) each. A call whose arguments are no JSON object is neither (TMax's parser yields no call for it)."""
-    bash, other = [], []
-    for call in message.get("tool_calls") or []:
-        function = call.get("function") or {}
-        raw = function.get("arguments")
-        if isinstance(raw, str):
-            try:
-                args = json.loads(raw) if raw.strip() else {}
-            except json.JSONDecodeError:
-                continue
-        else:
-            args = raw or {}
-        if not isinstance(args, dict):
-            continue
-        if function.get("name") == "bash":
-            bash.append((call.get("id"), args))
-        else:
-            other.append((call.get("id"), str(function.get("name"))))
-    return bash, other
+def exit_mark_probe(mark: str) -> str:
+    """Reads a step's mark (empty when there is none) and removes it."""
+    return f"if [ -f {shlex.quote(mark)} ]; then cat {shlex.quote(mark)}; rm -f {shlex.quote(mark)}; fi"
+
+
+def first_call(message: Mapping[str, Any]) -> tuple[str | None, dict] | None:
+    """A reply's step: its first tool call, (call id, arguments), when it is a valid ``bash`` call: arguments a JSON
+    object, its ``command`` a string or absent. None, a format error, for no call, another tool's call, arguments
+    that are no JSON object (TMax's parser: first_tool_call_invalid) or a ``command`` that is no string."""
+    calls = message.get("tool_calls") or []
+    if not calls:
+        return None
+    function = calls[0].get("function") or {}
+    args = function.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            return None
+    if function.get("name") != "bash" or not isinstance(args, dict) or not isinstance(args.get("command", ""), str):
+        return None
+    return calls[0].get("id"), args
 
 
 def estimated_tokens(text: str) -> int:
@@ -303,8 +294,6 @@ class VanilluxAgent(BaseAgent):
         temperature: float | None = None,
         top_p: float | None = None,
         command_timeout: int = 120,
-        format_error_feedback: bool = False,
-        max_format_errors: int = 64,
         request_timeout_s: float = 3600.0,
         **kwargs: Any,
     ) -> None:
@@ -316,8 +305,6 @@ class VanilluxAgent(BaseAgent):
         self.temperature = temperature
         self.top_p = top_p
         self.command_timeout = int(command_timeout)
-        self.format_error_feedback = bool(format_error_feedback)
-        self.max_format_errors = int(max_format_errors)
         self.request_timeout_s = float(request_timeout_s)
 
     @property
@@ -366,13 +353,11 @@ class VanilluxAgent(BaseAgent):
             "steps": 0,
             "model_calls": 0,
             "format_errors": 0,
-            "timeouts": 0,
         }
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         # the conversation's tokens after the last reply (the server's count), what was added since (estimated), and
         # where the response budget ends (the first prompt's tokens plus max_response_tokens)
         context_tokens, pending, limit = None, 0, self.max_context_tokens
-        format_errors = 0
         client = openai.AsyncOpenAI(
             base_url=self._get_env("OPENAI_BASE_URL", "OPENAI_API_BASE"),
             api_key=self._get_env("OPENAI_API_KEY") or "EMPTY",
@@ -401,50 +386,30 @@ class VanilluxAgent(BaseAgent):
                         limit = min(limit, (response.usage.prompt_tokens or 0) + self.max_response_tokens)
                     context_tokens = (response.usage.prompt_tokens or 0) + (response.usage.completion_tokens or 0)
                     pending = 0
+                # the reply as the server returned it (a session server continues its tokens), every call in it
                 message = response.choices[0].message.model_dump(exclude_none=True)
                 messages.append(message)
-                calls, others = tool_calls(message)
-                added: list[str] = []
-                if others or not calls:
+                status["steps"] += 1
+                step = first_call(message)
+                if step is None:
                     status["format_errors"] += 1
-                if not calls:
-                    format_errors += 1
-                    if not self.format_error_feedback or format_errors >= self.max_format_errors:
-                        status["exit_status"] = "no_tool_call"
-                        break
+                    added = self._answer(messages, None, format_error_message(NO_TOOL_CALL_ERROR))
                 else:
-                    format_errors = 0
-                # TMax's feedback (evaluation): one answer a reply, a step, before the reply's bash calls run
-                if self.format_error_feedback and (others or not calls):
-                    status["steps"] += 1
-                    if others:
-                        call_id, name = others[0]
-                        error = f"Unknown tool '{name}'. The only available tool is `bash`."
-                        added.append(self._answer(messages, call_id, format_error_message(error)))
-                    else:
-                        added.append(self._answer(messages, None, format_error_message(NO_TOOL_CALL_ERROR)))
-                for call_id, args in calls:
-                    if status["steps"] >= self.max_steps:
-                        break
-                    status["steps"] += 1
+                    call_id, args = step
                     command = args.get("command", "")
-                    if not isinstance(command, str) or not command:
-                        error = format_error_message("'command' parameter is required.")
-                        added.append(self._answer(messages, call_id, error))
-                        continue
                     if "\x00" in command:  # no process takes it as an argument: TMax's exec raised on it
-                        added.append(self._answer(messages, call_id, step_failed("embedded null byte", args)))
-                        continue
-                    output, exit_code = await self._bash(environment, command)
-                    if exit_code == 124:
-                        status["timeouts"] += 1
-                    if SUBMIT_MARKER in output:
-                        status["exit_status"] = "submitted"
-                        break
-                    added.append(self._answer(messages, call_id, observation(output, exit_code)))
-                if status["exit_status"] == "submitted":
-                    break
-                pending += sum(estimated_tokens(text) + TEMPLATE_TOKENS for text in added)
+                        added = self._answer(messages, call_id, step_failed("embedded null byte", args))
+                    else:
+                        output, exit_code, timed_out = await self._bash(environment, command)
+                        if timed_out:  # TMax v1.1: the episode's end, before a submit in its output
+                            status["exit_status"] = "command_timeout"
+                            self._answer(messages, call_id, observation(output, exit_code))
+                            break
+                        if SUBMIT_MARKER in output:
+                            status["exit_status"] = "submitted"
+                            break
+                        added = self._answer(messages, call_id, observation(output, exit_code))
+                pending += estimated_tokens(added) + TEMPLATE_TOKENS
         except ModelCallError as e:
             status.update(exit_status="model_error", error=str(e)[-500:])
             raise
@@ -481,25 +446,33 @@ class VanilluxAgent(BaseAgent):
                 await asyncio.sleep(2.0 * 2 ** (attempt - 1))
         raise AssertionError("unreachable")
 
-    async def _bash(self, environment: BaseEnvironment, command: str) -> tuple[str, int]:
+    async def _bash(self, environment: BaseEnvironment, command: str) -> tuple[str, int, bool]:
         """One step's command in the sandbox: its output and exit code, as TMax puts them together (stdout, then stderr
-        after a newline, a timeout's notice leading stderr)."""
+        after a newline, a timeout's notice leading stderr), and whether it ran past its timeout: an exit 124 without
+        the step's mark, or Harbor's exec timing out."""
         notice = f"Command timed out after {self.command_timeout}s.\n"
+        mark = f"{EXIT_MARK_PREFIX}{uuid.uuid4().hex}"
         try:
             # Harbor's own timeout a margin past timeout's TERM and KILL, in case the sandbox stops answering
             result = await environment.exec(
-                command=bash_command(command, self.command_timeout), timeout_sec=self.command_timeout + 30
+                command=bash_command(command, self.command_timeout, mark), timeout_sec=self.command_timeout + 30
             )
         except RuntimeError as e:
             if "timed out" not in str(e):
                 raise
-            return notice, 124
-        output, stderr = result.stdout or "", result.stderr or ""
+            return notice, 124, True
+        timed_out = False
         if result.return_code == 124:
+            probe = await environment.exec(command=exit_mark_probe(mark), timeout_sec=60)
+            if probe.return_code != 0:
+                raise RuntimeError(f"vanillux: the step's exit mark could not be read (rc={probe.return_code})")
+            timed_out = (probe.stdout or "").strip() != "124"
+        output, stderr = result.stdout or "", result.stderr or ""
+        if timed_out:
             stderr = notice + stderr
         if stderr:
             output = f"{output}\n{stderr}" if output else stderr
-        return output, result.return_code
+        return output, result.return_code, timed_out
 
     @staticmethod
     def _answer(messages: list[dict[str, Any]], call_id: str | None, content: str) -> str:

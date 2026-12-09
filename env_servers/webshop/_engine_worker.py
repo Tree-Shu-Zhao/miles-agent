@@ -1,45 +1,14 @@
-"""Engine-worker process pool for the WebShop engine server (the concurrency
-lever; see docs/webshop_integration.md).
+"""Engine-worker process pool for the WebShop engine server (see docs/webshop_integration.md).
 
-Why processes: the vendored WebShop stack is single-threaded by construction
-(global Flask app contexts, module-level ``random`` reseeded per env, one
-shared ``user_sessions`` dict), so ONE engine can only be touched serially and
-a single global lock caps throughput under an RL wave. Each worker process
-owns its OWN full ``SimServer`` engine and hosts MANY lightweight per-episode
-envs; K workers run truly in parallel (separate interpreters, separate JVMs,
-no shared lock), giving K x the Lucene-search throughput. Sync facade (the
-engine server dispatches backend calls on a thread pool), many envs per worker
-(the engine is the only heavy resource, and it is shared within a worker).
+The vendored WebShop stack is single-threaded, so each worker process owns its own ``SimServer`` engine and hosts
+many lightweight per-episode envs; K workers give K x the Lucene-search throughput. The pool is built on
+``agent_utils.procslots.ProcSlots`` (one executor per worker, generation counters, parking and revival of dead
+workers); this module adds the WebShop parts: the engine built in the child before it reports ready (goal count +
+goal-set digest, shown on /health), the session_id -> (worker, gen, episode) pins, ``UnknownSession`` (HTTP 410)
+and ``UnknownGoal`` (HTTP 400, resolved inside the worker and rebuilt here).
 
-Built on ``agent_utils.procslots.ProcSlots``, shared with the alfworld env
-worker pool: a dedicated single-thread executor per worker serializes its pipe
-(FIFO; a wedged worker blocks only the callers pinned to it), a generation
-counter per worker invalidates stale pins after a respawn, and a worker whose
-replacement fails to boot is parked (``/health`` ``dead_workers``) and retried
-by procslots' revive thread every 60 s. This module adds only what is
-WebShop-specific: the eager engine build in the child (ready payload = goal
-count + goal-set digest, surfaced on ``/health`` for the inner script's digest
-gate), the session_id -> (worker, gen, episode) pin table, the
-``UnknownSession`` (HTTP 410) mapping, and the ``UnknownGoal`` (HTTP 400)
-round trip: a goal_id is resolved INSIDE the worker that owns the goal list,
-so its ValueError comes back over the pipe as an op error and is rebuilt here
-(the one op error that is the client's fault, not the engine's).
-
-Failure model: an op exceeding call_timeout_s, or a dead pipe, SIGKILLs and
-respawns the worker. Every episode resident in that worker is gone; its pins
-are dropped in the same critical section as the gen bump, so their next op
-raises UnknownSession (the HTTP layer returns 410, the adapter drops the
-trajectory as a transport failure) instead of touching a stranger's env after
-the respawn. Boot handshake: each child builds its engine BEFORE sending
-ready, so a data/JVM breakage fails pool construction loudly with the real
-cause instead of a silent per-op respawn storm.
-
-Same-session_id races: two concurrent /reset for one session_id used to leak
-the loser's episode until its worker respawned. Registration is now atomic
-under the slot lock and the displaced episode is closed, so exactly one live
-episode remains; independently, the adapter regenerates session_id per
-attempt (gym_root/resources_servers/webshop_env/_engine_client.py), so its
-retries never collide in the first place.
+A timed-out op or a dead pipe SIGKILLs and respawns the worker; its episodes' pins are dropped with the gen bump,
+so their next op is a 410, never a stranger's env. A second /reset of a live session_id closes the displaced one.
 """
 
 import importlib

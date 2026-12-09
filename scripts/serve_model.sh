@@ -1,51 +1,28 @@
 #!/bin/bash
-# scripts/serve_model.sh — one model's OpenAI-compatible endpoint on this machine: sglang serving SERVE_MODEL_PATH on
-# its GPUs, rendering and parsing as the training engines do (the fixed chat template and tool-call parser of miles'
-# TITO family SERVE_TITO_MODEL, written by `python -m miles_agent.launcher serve-template`), checked with one tool
-# call, and announced on stdout, in this order:
+# scripts/serve_model.sh — one model's OpenAI-compatible endpoint on this machine: sglang serving SERVE_MODEL_PATH,
+# rendering and parsing as the training engines do (the fixed chat template and tool-call parser of SERVE_TITO_MODEL),
+# checked with one tool call. It prints
 #   SERVE_PARSER <parser>
 #   SERVE_PREFLIGHT PASS|NO_TOOL_CALL finish_reason= tool_calls= content= usage=
 #   SERVE_UP url=http://<ip>:<port>/v1 model=<served name> parser=<parser> dp=<n>
-# then it stays in the foreground as long as the server runs. A stop requested through --stop, scripts/stop_all.sh
-# or a TERM / INT to this script stops the server (TERM to its process group, up to 30 s, then KILL) and ends with
-# `SERVE_STOPPED rc=<the server's exit code>` and exit 0 (the TERM / INT trap is armed before the readiness wait and
-# the preflight, which run as background jobs under `wait`, so a stop during them acts at once); a server that dies
-# on its own is `FATAL: sglang exited with rc=<rc>` with its log's tail and that exit code. A job wrapper runs it in
-# its own process group and waits for the SERVE_UP line (docs/cluster.md, PROJECT_SERVE_CMD); a plain machine runs
-# it in a terminal or under nohup.
+# and stays in the foreground while the server runs. --stop, scripts/stop_all.sh or a TERM / INT stop it
+# (SERVE_STOPPED rc=<rc>, exit 0); a server that dies on its own is a FATAL with its log's tail.
 #
 #   scripts/serve_model.sh [--dry-run] [<model dir>]     serve (the positional wins over SERVE_MODEL_PATH)
-#   scripts/serve_model.sh [--dry-run] --stop            stop the server of SERVE_PORT through its pid file, the same
-#                                                        TERM / 30 s / KILL sequence on its process group, after
-#                                                        writing the request to <pid file>.stop (the foreground script
-#                                                        then ends with SERVE_STOPPED, not a FATAL); exit 0
-#                                                        (no pid file, no such process: a WARN, exit 0)
-#   --dry-run     print `DRY_RUN serve_template:` and `DRY_RUN sglang:` with the two argv and exit 0: nothing started,
-#                 nothing written (a missing model dir or GPU is a WARN here, a FATAL otherwise)
-#   -h / --help   this text
-# Knobs (scripts/lib/common.sh loads local.env first; the environment wins)
-#   SERVE_MODEL_PATH         the HF checkpoint dir (its config.json); required unless given as the positional
-#   SERVE_MODEL_NAME         the name it is served by (default: the dir's name)
+#   scripts/serve_model.sh [--dry-run] --stop            stop the server of SERVE_PORT through its pid file
+#   --dry-run     print `DRY_RUN serve_template:` and `DRY_RUN sglang:` and exit 0
+# Knobs (environment, then local.env)
+#   SERVE_MODEL_PATH         the HF checkpoint dir; SERVE_MODEL_NAME the served name (default: the dir's name)
 #   SERVE_PORT               7000
-#   SERVE_TITO_MODEL         the miles TITO family whose fixed template and tool-call parser the engines take (qwen35)
-#   SERVE_THINKING           off (default): the template renders thinking off unless a request turns it on, as the
-#                            training engines do; template: the template's own default
-#   SERVE_CONTEXT_LENGTH     the engines' context window (default: the model's)
-#   SERVE_DP                 data-parallel engines, one GPU each (default: the measured GPUs — GPUS_PER_NODE, else the
-#                            CUDA_VISIBLE_DEVICES count, else `nvidia-smi -L`)
+#   SERVE_TITO_MODEL         the miles TITO family (qwen35)
+#   SERVE_THINKING           off (default: thinking off unless a request turns it on) | template (its own default)
+#   SERVE_CONTEXT_LENGTH     default: the model's
+#   SERVE_DP                 data-parallel engines, one GPU each (default: the measured GPUs)
 #   SERVE_EXTRA_ARGS         more sglang flags (word-split)
-#   SERVE_REQUIRE_TOOL_CALL  1 = a preflight that gets no tool call is `FATAL: the served model returned no tool call`,
-#                            the server is stopped and the exit code is 3; default 0 = the verdict is reported
-#                            (SERVE_PREFLIGHT NO_TOOL_CALL) and serving goes on
-#   SERVE_WORK_DIR           where the rendered template goes (default $RUNS_DIR/serve_<port>)
-#   SERVE_PID_FILE           the server's pid file (default ${TMPDIR:-/tmp}/miles-agent-${USER:-user}/serve_<port>.pid,
-#                            node-local — a pid names a process of this machine only — its dir created with mkdir -p):
-#                            the setsid leader that --stop and scripts/stop_all.sh signal as a process group; their
-#                            request is <pid file>.stop (the pid), emptied when a server starts
-#   NODE_IP                  the address announced in SERVE_UP (default: getent hosts, then hostname -I)
-#   RUN_TAG JOB_ID           name sglang's log, $RUNS_DIR/<RUN_TAG, default serve>_sglang_<JOB_ID>.log
-#   SRC_MOUNT                the checkout miles_agent.launcher is imported from (default: this one)
-#   PYTHON CURL              tool overrides; MILES_AGENT_RESULTS RUNS_DIR the roots (scripts/lib/common.sh)
+#   SERVE_REQUIRE_TOOL_CALL  1 = a preflight without a tool call is a FATAL (exit 3); default 0 = report, serve on
+#   SERVE_WORK_DIR           default $RUNS_DIR/serve_<port>
+#   SERVE_PID_FILE           default ${TMPDIR:-/tmp}/miles-agent-${USER:-user}/serve_<port>.pid (node-local)
+#   NODE_IP, RUN_TAG, JOB_ID, SRC_MOUNT, PYTHON, CURL
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

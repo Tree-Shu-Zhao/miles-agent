@@ -1,34 +1,13 @@
 # shellcheck shell=bash
-# WebShop engine tier: the ONE place shell-side defaults live. Sourced by
-# env_servers/webshop/launch_engine.sh, env_servers/webshop/setup.sh and
-# the training entry (scripts/run_local.sh). It only assigns variables (no commands, no
-# exports, no side effects), so sourcing it anywhere, any number of times, is
-# safe; every knob keeps a value already present in the environment
-# (VAR=${VAR:-default}). Consumers export what their children need.
+# WebShop engine tier: the one place shell-side defaults live, sourced by launch_engine.sh, setup.sh and
+# scripts/run_local.sh. Assignments only (VAR=${VAR:-default}, no exports), so it is safe to source anywhere.
+# The Python-side defaults (server.py's argparse, webshop_env's app.py and configs/webshop.yaml) must equal these.
 #
-# The Python-side defaults (argparse in env_servers/webshop/server.py; the
-# adapter config in gym_root/resources_servers/webshop_env/app.py and
-# configs/webshop.yaml) exist only for manual runs and MUST equal the values
-# below; the launcher passes every knob as an explicit flag.
-#
-# Coupling rules (change one side and you must revisit the other):
-#   * adapter engine_timeout_s (240, webshop.yaml) > WEBSHOP_ENGINE_CALL_TIMEOUT
-#     (120) + the worker respawn margin (kill/join <= 5 s + replacement-engine
-#     boot, run inline on the slot's executor): a wedged engine op then reaches
-#     the adapter as the engine's definitive 410/500 rather than a client-side
-#     ReadTimeout. The boot is bounded only by SPAWN_READY_TIMEOUT_S (300,
-#     _engine_worker.py), so this holds while a replacement boots within
-#     ~115 s: true for --small, not guaranteed for --full (raise
-#     engine_timeout_s or lower this). Either way the episode is dropped, never
-#     trained (ReadTimeout -> EngineError(status=None) -> 502 ->
-#     run_transport_failed); only the diagnostics differ.
-#   * WEBSHOP_ENGINE_SESSION_TTL (2400) > adapter session_ttl_s (1800,
-#     webshop.yaml) > AGENT_RUN_TIMEOUT (1200, recipes/webshop/run.py): the
-#     engine never evicts a session the adapter still considers live, and the
-#     adapter never evicts one a running /run may still step.
-#   * WEBSHOP_ENGINE_BASE_URL is what the adapter dials; it must reach
-#     WEBSHOP_SERVER_HOST:WEBSHOP_SERVER_PORT (set it explicitly if the host is
-#     ever not loopback).
+# Coupled values (change one, revisit the other):
+#   * adapter engine_timeout_s (240) > WEBSHOP_ENGINE_CALL_TIMEOUT (120) + a worker respawn, so a wedged op comes
+#     back as the engine's 410/500 rather than a ReadTimeout (holds for --small; --full boots may take longer).
+#   * WEBSHOP_ENGINE_SESSION_TTL (2400) > adapter session_ttl_s (1800) > AGENT_RUN_TIMEOUT (1200).
+#   * WEBSHOP_ENGINE_BASE_URL must reach WEBSHOP_SERVER_HOST:WEBSHOP_SERVER_PORT.
 
 # --- engine HTTP endpoint -----------------------------------------------------
 # Loopback only: the py3.13 adapter is the sole client and shares the node.

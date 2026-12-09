@@ -1,34 +1,13 @@
-"""ScienceWorld task splits, TCOD-aligned (arXiv 2604.24005), ported from
-the author's earlier environment code (env_servers/scienceworld/task_splits.py).
+"""ScienceWorld task splits, TCOD-aligned (arXiv 2604.24005).
 
-Source of truth: TCOD_examples/scienceworld/get_sciworld_data.py in the pinned
-TCOD checkout. Their construction:
-
-    train = 17 TRAIN_TASK_NAMES x first int(0.5 * variations) variations
-    test  = remaining 13 task types x first int(0.5 * variations) variations
-    (both lists then random.seed(42)-shuffled)
-
-We reproduce the SETS exactly but not their shuffle orders:
-  - "train" / "train_heldout" are emitted in sorted-name order (deterministic;
-    miles shuffles training prompts itself via --rollout-shuffle);
-  - "test" is the frozen taskset of the TCOD evaluation (1308 rows of
-    {"task_name", "var_num"}; the exact eval set the TCOD numbers were
-    measured on), read VERBATIM in file order from the list that
-    scripts/fetch_data.sh scienceworld writes (SCIENCEWORLD_TEST_LIST;
-    recipes/scienceworld/data/README.md). The list is not committed; its
-    SET is synthesized_test() below, its ORDER was one shuffle of the
-    original campaign (the set difference at get_sciworld_data.py:131
-    iterates in hash order, so the order is not reproducible).
-
-"train_heldout" (the second half of each train type's variations) never
-overlaps train and only feeds the valid_seen eval subset — TCOD has no
-seen-task eval; this is our addition, disclosed in the docs.
-
-Unlike the earlier code, dataset rows address a task by (task_name, var_num), not
-by a split index, so there is no index invariant to keep between prepare_data
-and the server; the split name on a row is validated for membership only.
-
-TASK_VARIATIONS is copied verbatim from get_sciworld_data.py.
+Source of truth: TCOD_examples/scienceworld/get_sciworld_data.py in the pinned TCOD checkout (TASK_VARIATIONS is
+copied from it): train = the 17 TRAIN_TASK_NAMES x the first half of their variations, test = the other 13 task types
+x the first half of theirs. The sets are TCOD's exactly; the orders are not:
+- "train" / "train_heldout" come in sorted-name order (miles shuffles training prompts itself);
+- "test" is TCOD's frozen 1308-row eval set, read in file order from the list scripts/fetch_data.sh scienceworld
+  writes (SCIENCEWORLD_TEST_LIST); its set is synthesized_test(), its order is not reproducible.
+"train_heldout" (the other half of each train type's variations) is our addition and only feeds the valid_seen eval
+subset. Rows address a task by (task_name, var_num); a row's split is checked for membership only.
 """
 
 import json

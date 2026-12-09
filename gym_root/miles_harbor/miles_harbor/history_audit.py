@@ -1,23 +1,13 @@
-"""What a task's repository tells an agent about its future: git objects past the commit the task starts at (SWE-bench
-issue #465: tags, remote branches, reflogs and packed objects that hold the fix).
+"""What a task's repository tells an agent about its future: git objects past the commit the task starts at.
 
     scripts/harbor_run.sh with HARBOR_AGENT_IMPORT_PATH=miles_harbor.history_audit:HistoryAudit HARBOR_VERIFY=0 \\
         HARBOR_REPORT=miles_harbor.history_audit
     python -m miles_harbor.history_audit <harbor job dir>   # the report, from the trials' outputs
 
-HistoryAudit is a Harbor agent that solves nothing: in the task's sandbox (the agent's view: the task's image, its
-Dockerfile's build), it runs SCRIPT where an agent starts (the task's workdir: /testbed for SWE-bench) and keeps what
-SCRIPT prints (OUTPUT, in the trial's agent logs). Per repository, as ``AUDIT`` lines:
-- ``head``: the commit HEAD names, its committer time, whether the clone is shallow or borrows objects (alternates),
-  and how many tracked files differ from it;
-- ``commits``: HEAD's history, every commit object of the repository (reachable or not), and the rest (``extra``);
-- ``future``: the extra commits committed after HEAD (a later state of the repository: the leak), the first few as
-  ``future_commit`` lines;
-- ``ref_ahead``: each ref (branch, tag, remote, stash, note) whose commit HEAD's history lacks, with its commit's time;
-- ``reflog``: the reflogs' entries and the commits they name outside HEAD's history; ``stash`` entries;
-- ``unreachable``: the objects nothing reaches, reflogs aside (``git fsck --unreachable --no-reflogs``), by type.
-
-The report (main) prints one HISTORY_AUDIT line over the tasks, then each task with a future commit (HISTORY_FUTURE),
+HistoryAudit is a Harbor agent that solves nothing (SWE-bench issue #465): in the task's sandbox it runs SCRIPT in the
+task's workdir and keeps its ``AUDIT`` lines (OUTPUT, in the trial's agent logs): HEAD and its history, every commit
+object, the ``future`` commits dated after HEAD (the leak), refs ahead of HEAD, reflog and stash entries, and
+unreachable objects. The report prints one HISTORY_AUDIT line, then each task with a future commit (HISTORY_FUTURE),
 a ref ahead of HEAD (HISTORY_REF_AHEAD) or no audit (HISTORY_ERROR).
 """
 

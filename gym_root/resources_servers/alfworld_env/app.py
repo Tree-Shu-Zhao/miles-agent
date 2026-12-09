@@ -1,36 +1,14 @@
-"""ALFWorld resources server — Gymnasium protocol (/reset + /step), driven by env_loop_agent.
+"""ALFWorld resources server: Gymnasium protocol (/reset + /step), driven by env_loop_agent.
 
-One episode = one signed-cookie session (upstream GymnasiumServer machinery,
-shared session/step/sweeper template in agent_utils.session_gym):
-/reset loads the TextWorld game named by ``game_file`` in the run body
-(relative paths resolve under ``alfworld_data`` / $ALFWORLD_DATA), /step
-plays the FIRST ``act`` tool call in the model turn (structured
-``{"command": ...}`` arguments — the dataset row declares the tool and the
-trainer's tool-call parser produces it; no text parsing here). Strict
-Gymnasium endings: terminated on the game's ``done``, truncated at
-``max_episode_steps``; reward is 1.0 only at a terminal ``info["won"]``
-(binary success, the ALFWorld convention).
+Built on agent_utils.session_gym. /reset loads the TextWorld game named by ``game_file`` (relative paths under
+``alfworld_data`` / $ALFWORLD_DATA); /step plays the FIRST ``act`` tool call of the turn. Terminated on the game's
+``done``, truncated at ``max_episode_steps``; reward 1.0 only at a terminal ``info["won"]``. Sessions killed
+upstream are evicted by the TTL sweeper, and env_loop_agent POSTs /close best-effort on non-terminal exits.
 
-Sessions whose episode is killed upstream (policy 400s, trainer aborts, /run
-timeouts) never see a terminal /step; a TTL sweeper evicts them, and
-env_loop_agent POSTs /close best-effort on non-terminal exits.
-
-Loaded envs are recycled through a bounded per-game_file pool (EnvPool):
-close paths park the env instead of closing it, and /reset re-resets a
-parked env of the same game (~0.15 s) instead of a fresh load (~0.8 s warm,
-seconds at the tail). Only pool evictions and load-failure fallbacks run the
-real env.close().
-
-With env_workers > 0 (production default) envs live in worker PROCESSES
-(_worker.py — the ProcessPoolBackend pattern of the earlier environment code): loads/resets
-parallelize env_workers-ways instead of serializing on TW_LOAD_LOCK, which
-is what let a 512-session reset wave livelock the trainer (2026-08-31).
-Session state and EnvPool then hold RemoteEnv handles with async
-reset/step/close (awaited directly — a per-worker single-thread executor
-inside WorkerPool does the blocking pipe IO, so remote ops never occupy
-self._executor and a wedged worker stalls only its own envs). The env
-dispatch sites branch on self._procpool; everything else is shared.
-env_workers=0 keeps the legacy in-process envs (unit tests, ops fallback).
+Loaded envs are recycled through a per-game_file pool (EnvPool): /reset re-resets a parked env (~0.15 s) instead of
+loading a fresh one (~0.8 s warm). With env_workers > 0 (the production default) envs live in worker processes
+(_worker.py), so loads run in parallel instead of serializing on TW_LOAD_LOCK; env_workers=0 keeps in-process envs
+(unit tests, ops fallback).
 """
 
 import asyncio

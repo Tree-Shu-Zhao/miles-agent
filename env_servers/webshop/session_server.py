@@ -1,44 +1,16 @@
-"""Generic session-based env-server framework (py3.10 WebShop engine tier).
+"""Session-based HTTP layer and backend interface for the WebShop engine (py3.10 tier, fastapi + uvicorn).
 
-A minimal HTTP layer + backend interface for the WebShop engine: WebShop's
-parallelism is engine-per-worker-many-envs (implemented in server.py /
-_engine_worker.py), not one-env-per-worker. Runs OUTSIDE the nemo-gym py3.13
-world, in the micromamba py3.10 env with the JDK on PATH; fastapi + uvicorn
-are the only extra deps beyond the vendored WebShop stack.
-
-Protocol consumed by the py3.13 webshop_env adapter (gym_root/resources_servers/
-webshop_env/_engine_client.py):
+Protocol, consumed by gym_root/resources_servers/webshop_env/_engine_client.py:
 
     POST /reset  {"session_id", "goal_id" | "task_id", "split"} -> {"obs", "info"}
     POST /step   {"session_id", "action"}            -> {"obs", "reward", "done", "info"}
     POST /close  {"session_id"}                      -> {}
-    GET  /health -> {"status", "sessions", "workers", "dead_workers", "respawns",
-                     "goals" + "goals_digest" (engine backends), "sweeper_alive"}
-    GET  /goals  -> [{"goal_id", "goal_idx", <goal content fields>}, ...] in
-                    engine list order (engine backends; 501 otherwise)
+    GET  /health -> {"status", "sessions", "workers", "dead_workers", "respawns", "goals", "goals_digest", ...}
+    GET  /goals  -> [{"goal_id", "goal_idx", <goal fields>}, ...] in engine order (501 without an engine backend)
 
-/reset addresses the goal by ``goal_id`` (content id, see
-agent_utils/webshop_goals.py) when present, else by the legacy ``task_id``
-list position. The kwarg reaches ``backend.reset`` only when the request
-carries it, so a backend with the legacy 3-argument signature keeps working
-for legacy requests.
-
-Status mapping: a ``ValueError`` from ``backend.reset`` (non-int task_id, goal
-index out of range, ``UnknownGoal``: goal_id not in the engine's list) is the
-client's fault -> 400 (the adapter never retries 4xx); ``UnknownSession`` from
-``backend.step`` -> 410 (the episode is gone: worker respawn / TTL evict /
-already terminal); anything else -> 500 with a server-side traceback (the
-adapter retries /reset 5xx a bounded number of times and treats a failed
-/step as a transport failure).
-
-Robustness contract: the adapter's oversampling / weight-sync aborts abandon
-episodes without closing them — sessions are TTL-evicted by the sweeper;
-/reset with an existing session_id replaces it; /step on an unknown session
-returns 410 (the adapter treats 4xx as a fatal drop for that episode). The TTL
-table only tracks episodes the backend still holds: a terminal step (the
-backend drops a done episode itself and the adapter sends no /close after it)
-and a 410 both forget the id, so a "TTL-evicting session" log line always
-means a genuinely abandoned episode, never a finished one.
+Status: a ValueError from reset (bad task_id, unknown goal_id) -> 400, never retried; ``UnknownSession`` -> 410
+(the episode is gone); anything else -> 500. Abandoned sessions are TTL-evicted by the sweeper; a terminal step or a
+410 forgets the id, so an eviction log line always means a truly abandoned episode.
 """
 
 import abc

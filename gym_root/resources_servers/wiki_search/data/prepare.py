@@ -1,21 +1,13 @@
 """FlashRAG -> wiki_search gym rows: train.jsonl, validation.jsonl and test.jsonl of the search_r1 recipe.
-Caller: scripts/fetch_data.sh search_r1 (runs it with --output-dir $WIKI_SEARCH_DATA, then links train/validation into this dir).
-Sources: RUC-NLPIR/FlashRAG_datasets on the Hugging Face Hub (NQ, HotpotQA, TriviaQA, PopQA, 2WikiMultihopQA, MuSiQue, Bamboogle; licenses: docs/data.md).
+Caller: scripts/fetch_data.sh search_r1 (with --output-dir $WIKI_SEARCH_DATA; it links train/validation into this dir).
+Sources: RUC-NLPIR/FlashRAG_datasets on the Hugging Face Hub (licenses: docs/data.md), via hf_hub_download.
 
-Convert FlashRAG splits into wiki_search gym JSONL (Search-R1 recipe).
+train = nq.train + hotpotqa.train, shuffled. validation = the paper's 7 benchmarks: 128 seeded rows from each of
+nq/triviaqa/popqa/hotpotqa/2wikimultihopqa/musique (the test split where it has public answers, else dev) plus all
+125 of bamboogle.test, 893 rows. Rows match data/example.jsonl; expected_answer keeps FlashRAG's golden_answers
+(aliases included) for the EM verifier.
 
-train = nq.train + hotpotqa.train, merged and shuffled (nq_hotpotqa_train).
-validation = the paper's 7 eval benchmarks: 128 seeded-random rows from each
-of nq/triviaqa/popqa/hotpotqa/2wikimultihopqa/musique (test split where one
-exists with public answers, dev otherwise) plus all 125 of bamboogle.test -
-893 rows total. Row format matches data/example.jsonl exactly;
-expected_answer keeps FlashRAG golden_answers as-is (aliases included) for
-the binary-EM verifier.
-
-Run anywhere with network access to huggingface.co:
     python prepare.py [--output-dir DIR] [--limit N] [--seed 42]
-Requires: huggingface_hub (datasets library not needed - FlashRAG stores
-plain JSONL files, downloaded directly via hf_hub_download).
 """
 
 import argparse

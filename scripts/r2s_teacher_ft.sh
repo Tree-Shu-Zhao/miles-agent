@@ -1,23 +1,15 @@
 #!/bin/bash
-# R2S stage E on one GPU machine: full-parameter FT of the base teacher on stage D's labels, torchrun over the
-# machine's GPUs (miles_agent.r2s.teacher_ft: FSDP, the campaign's optimizer and schedule, the held-out CE gate),
-# promoted to its final name only when the gate passed. No scheduler call: a scheduler wrapper (docs/cluster.md)
-# may run it inside the miles container on a cluster node, a plain machine runs it directly.
+# scripts/r2s_teacher_ft.sh — R2S stage E on one GPU machine: full-parameter FT of the base teacher on stage D's labels
+# (torchrun, miles_agent.r2s.teacher_ft), promoted to its final name only when the held-out CE gate passes. No
+# scheduler call.
 #   TAG         the output name under $MILES_AGENT_MODELS, by convention r2s-<env>-<teacher>-teacher-for-<student>
-#               (e.g. r2s-alfworld-qwen3.5-9b-teacher-for-qwen3.5-4b, the student arm's TEACHER_MODEL;
-#               launcher.py MODEL_FAMILIES resolves its family by the longest key in the name)
-#   LABELS      stage D's labels.jsonl (LABEL_DONE; objective "suffix": teacher_ft refuses any other label file)
+#   LABELS      stage D's labels.jsonl
 #   BASE_MODEL  the base teacher under the same models dir (default Qwen3.5-9B)
-#   LR EPOCHS GRAD_ACCUM  the campaign's FT knobs (2e-6, 1, 8); FT_EXTRA more teacher_ft flags, verbatim
-#               (--skip-gate exports an unimproved teacher: the report then says passed false)
-#   SRC_MOUNT   the repo root (default: this checkout); LOCAL (else the wrapper's NODE_LOCAL) node-local scratch for the JIT
-#               caches (/tmp)
-# Trains into <models>/<TAG>.tmp and moves it to <models>/<TAG> when torchrun exits 0 (R2S_FT_PASS; under
-# --skip-gate the report says passed false and the marker R2S_FT_PASS gate=skipped; r2s_ft_report.json beside the
-# weights, printed). A gate refusal (FT_FAIL: the worker exits 2, torchrun itself exits 1 whatever the worker's
-# code) leaves <TAG>.tmp holding only the report and exits 2: nothing is promoted. An existing <TAG> is refused; an
-# earlier <TAG>.tmp is set aside as <TAG>.failed-<job>, or <TAG>.failed-<job>.<n> with the first free n when that
-# name is taken (the same job id again). Nothing is deleted here.
+#   LR EPOCHS GRAD_ACCUM  2e-6, 1, 8; FT_EXTRA more teacher_ft flags (--skip-gate exports an unimproved teacher)
+#   SRC_MOUNT   the repo root (default: this checkout); LOCAL (else NODE_LOCAL, else /tmp) scratch for the JIT caches
+# Trains into <models>/<TAG>.tmp and moves it to <models>/<TAG> on a pass (R2S_FT_PASS; r2s_ft_report.json beside
+# the weights). A gate refusal (FT_FAIL) leaves only the report in <TAG>.tmp and exits 2. An existing <TAG> is
+# refused; an earlier <TAG>.tmp is set aside as <TAG>.failed-<job>[.<n>]. Nothing is deleted.
 set -euxo pipefail
 DRY_RUN=${DRY_RUN:-}
 case "${1:-}" in --dry-run|--dry-run=1|--dry-run=argv) DRY_RUN=1 ;; "") ;; *) echo "FATAL: unknown argument $1 (the knobs are environment variables; the one flag is --dry-run)"; exit 1 ;; esac

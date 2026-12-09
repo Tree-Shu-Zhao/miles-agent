@@ -4,25 +4,10 @@
     python3 export_goals.py --engine-url http://127.0.0.1:6200 \\
         --output recipes/webshop/data/webshop_goals.jsonl
 
-Why a frozen file: the engine builds its goals at boot from the catalog under a
-shuffle seed, so a list position is only a stable question while catalog, goal
-code and seed all stay fixed. recipes/webshop/prepare_data.py therefore reads
-this export (one JSON row per goal, in the engine's list order, keyed by the
-content id ``goal_id``) and the job refuses to start unless the live engine's
-/health ``goals_digest`` equals the digest of the ids in this file.
-
-What is written (only after every check passes; nothing is written otherwise):
-  <output>            JSONL, one goal per line in goal_idx order, keys ROW_FIELDS
-  <output>.meta.json  {"goals", "goals_digest", "protocol", "exported_at", "engine_url"}
-
-Checks: /health carries ``protocol`` + ``goals_digest`` (i.e. this IS a WebShop
-engine server of the current protocol), /goals rows have contiguous goal_idx,
-each row's stored goal_id equals the id recomputed from its content, and the
-set digest of the rows equals /health's (the engine did not change under us).
-
-stdlib only and py3.10-compatible: it runs under the engine's micromamba python
-(env_servers/webshop/launch_engine.sh's runtime) as well as the
-repo's root venv.
+Writes <output> (JSONL, one goal per line in goal_idx order) and <output>.meta.json, only after every check passes:
+/health carries ``protocol`` and ``goals_digest``, goal_idx is contiguous, each goal_id matches its content, and the
+rows' digest equals /health's. recipes/webshop/prepare_data.py reads this file, and a job refuses an engine whose
+digest differs. Stdlib only, py3.10-compatible (runs under the engine's python or the repo venv).
 """
 
 from __future__ import annotations

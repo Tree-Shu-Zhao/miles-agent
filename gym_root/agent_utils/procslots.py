@@ -1,57 +1,21 @@
-"""Process slots: N spawn'd worker processes, one Pipe + one single-thread
-executor each, shared by the env tiers that host state in child processes.
+"""Process slots: N spawned worker processes, each with one Pipe and one single-thread executor.
 
-Two facades sit on top of this module and stay thin:
+Shared by the env tiers that host state in child processes: the alfworld_env and scienceworld_env workers (py3.13,
+async facades) and env_servers/webshop/_engine_worker.py (py3.10, sync facade). The WebShop engine runs on py3.10, so
+this module is stdlib-only and py3.10 syntax (no ``match``, no PEP 695 generics, no ``type`` statements).
 
-- ``gym_root/resources_servers/alfworld_env/_worker.py`` (py3.13, ASYNC facade,
-  one TextWorld env per remote handle, lazily resolved factory), and
-- ``env_servers/webshop/_engine_worker.py`` (py3.10, SYNC facade, one engine
-  per child hosting many episodes, engine built eagerly before ready).
-
-Because the webshop engine tier runs in a py3.10 micromamba env, this module is
-stdlib-only and sticks to py3.10 syntax (``X | None`` annotations are fine; no
-``match``, no PEP 695 generics, no ``type`` statements).
-
-Child side: ``serve_loop`` — a single-threaded request/reply loop over one Pipe.
-Single-threaded means strictly sequential ops per child, which is exactly the
-property both hosted stacks need (TextWorld's thread-unsafe translate, WebShop's
-module-global Flask/random state) without any locking.
-
-Parent side: ``ProcSlots``. Every op on slot i executes on slot i's dedicated
-single-thread executor, which is THE serializer for that slot's pipe (no
-per-slot lock): callers queue FIFO behind each other, a wedged slot delays only
-callers pinned to it, and async callers hold no thread while waiting.
-
-Failure model: an op exceeding ``call_timeout_s``, or a dead pipe, SIGKILLs and
-respawns the child (it may be wedged in C code). Everything resident in that
-child is gone; the per-slot generation counter makes stale handles raise
-``SlotDied`` instead of touching a stranger's state after the respawn. A
-stale generation is rejected O(1) at submit time; ops already queued on that
-slot's executor fail the generation check as soon as they reach it. Ops that
-fail while the child stays alive raise ``SlotOpError`` and cost nothing else.
-
-Boot handshake: each child sends one ready message (optionally carrying a
-payload, e.g. the goal count) before serving; ``ProcSlots.__init__`` starts all
-children first, then awaits every handshake, so a deploy/venv/data breakage
-fails construction loudly with the real cause instead of degrading into a
-silent per-op respawn storm.
-
-Dead-slot parking + revival: a slot is parked (``dead_slots``, count
-``DEAD_SLOT``) for the whole duration of a respawn and stays parked when the
-replacement fails to boot (then also in ``failed_slots``), so the least-loaded
-picker stops routing new work to it and ops pinned to it fail fast — otherwise
-every op would re-enter respawn, a ``spawn_ready_timeout_s``-per-op storm. A
-daemon thread retries FAILED slots every ``revive_interval_s``; each retry runs
-on the slot's own executor and re-checks ``failed_slots`` there, so it never
-races an in-flight call and never re-kills a replacement that a normal respawn
-(or an earlier revive) already booted. A retry that boots unparks the slot.
-
-Known accepted gap (documented once, here): ``call_timeout_s`` bounds
-time-to-first-byte (``conn.poll``); the ``conn.recv`` that follows has no
-timeout, so a child frozen-alive (SIGSTOP, cgroup freezer) in the microseconds
-between reply header and body would hang its slot thread past the budget.
-Externally-frozen-mid-write is the only trigger; a dead child raises EOFError
-and respawns normally.
+- Child side: ``serve_loop``, a single-threaded request/reply loop over one Pipe. Ops on a child are strictly
+  sequential, which TextWorld's and WebShop's thread-unsafe state needs, with no locking.
+- Parent side: ``ProcSlots``. Each slot's ops run on its own single-thread executor, which serializes its pipe; a
+  wedged slot delays only the callers pinned to it.
+- Failure: an op past ``call_timeout_s`` or a dead pipe SIGKILLs and respawns the child, losing what it held; a
+  per-slot generation makes stale handles raise ``SlotDied``. An op that fails in a live child raises ``SlotOpError``.
+- Boot: each child sends one ready message before serving and ``ProcSlots.__init__`` waits for all of them, so a
+  broken deploy fails construction loudly instead of turning into a respawn storm.
+- A slot whose respawn fails is parked (``dead_slots`` / ``failed_slots``) so no new work goes to it, and a daemon
+  thread retries it every ``revive_interval_s`` on the slot's own executor.
+- Known gap: ``call_timeout_s`` bounds the time to the reply's first byte only; a child frozen alive mid-write
+  (SIGSTOP, cgroup freezer) can hang its slot.
 """
 
 import asyncio

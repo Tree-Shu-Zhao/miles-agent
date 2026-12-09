@@ -1,33 +1,17 @@
 """Stage B of the R2S pipeline: teacher takeovers from the divergence states, through the live env.
 
-For every state and sample, the recipe's own env_loop_agent restores the state and the base teacher
-finishes the episode: the student's assistant messages before the divergence turn go in the /run body as
-``scripted_prefix`` (replayed through /reset and /step of a fresh episode exactly as the policy had
-produced them), the teacher's sglang server is the per-request policy (``policy_base_url`` = <teacher>/v1,
-design D5) and it acts from the divergence turn until the episode ends or the row's own turn budget runs
-out, prefix steps included (D16). Thinking off and the tool-call parser are the served teacher's (the fixed
-template and parser the job starts it with, D6), so every teacher turn arrives as the engine parser's
-structured message and no chat text is parsed here. REF (the campaign branch's miles_agent/r2s/takeover.py)
-put an aiohttp proxy between the agent and the teacher that re-emitted the decoded student turns and checked
-every replayed observation inside the episode (400 obs_mismatch@t); here the same check runs on the
-transcript the agent returns, after the fact, and the dropped set is the same.
+For every state and sample, the recipe's env_loop_agent replays the student's assistant messages before the
+divergence turn as ``scripted_prefix``, then the base teacher (its sglang server as ``policy_base_url``) acts until
+the episode ends or the row's turn budget (prefix included) runs out. replay_ok requires every replayed observation
+to equal the dump's (whitespace-normalized); a state whose transcript and token spans disagree on the number of
+turns is dropped as turn_count_mismatch.
 
     python -m miles_agent.r2s.takeover --env alfworld --states states.jsonl --gym-url http://127.0.0.1:8200 \\
         --teacher-url http://127.0.0.1:13141 --teacher-model teacher --out fold.jsonl
 
-Row (REF takeover.py:274-317 keys, plus the agent's ``messages``): {state_id, goal, split, div_turn, sample,
-replay_ok, [fail,] won, done, truncated, reward, turns_total, invalid_actions, takeover_steps [{turn, delib,
-command, call {name, arguments}, format_ok, obs_before}], last_observation, terminal_key, messages}.
-replay_ok needs the whole prefix stepped, every observation from the reset one through the one after the
-last replayed turn equal to the dump's (whitespace-normalized) and a teacher turn; a state whose transcript
-and token spans disagree on the number of turns is dropped as turn_count_mismatch: its K short rows are
-written (the resume needs every pair) but never ran, so they leave the replay gate (a sample miles cut at
-the per-turn cap, status truncated, holds more transcript turns than spans and is no mismatch). Rows are appended per
-state (a restart skips the (state_id, sample) pairs present unless --force), the summary covers the whole
-fold (replay_ok_frac over the replayed rows) and ends in TAKEOVER_DONE, or TAKEOVER_FAIL with exit 2 under
---min-replay-ok (F5); --stop-file is honoured between states. --gym-url and --teacher-url are the servers'
-base URLs (the launcher's rule): the stage posts to <gym>/run and the agent to <teacher>/v1, and a URL with
-a path, query or fragment is refused at the flag.
+Rows are appended per state (a restart skips the (state_id, sample) pairs present unless --force). The summary ends
+in TAKEOVER_DONE, or TAKEOVER_FAIL with exit 2 under --min-replay-ok. The URLs are base URLs; one with a path, query
+or fragment is refused.
 """
 
 from __future__ import annotations

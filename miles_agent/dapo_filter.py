@@ -1,20 +1,12 @@
 """Dynamic-sampling filters for the env recipes (--dynamic-sampling-filter-path).
 
-Wraps the stock miles filters instead of passing check_reward_nonzero_std
-directly because these recipes' Sample.reward is a dict ({"env", "train"};
-resolved via --reward-key) and an unscored sample can carry reward None - the
-stock filter would raise inside torch.tensor and, under fully-async, kill the
-rollout worker loop. Dropped groups are replaced with fresh prompts by the
-rollout (true DAPO dynamic sampling), not recycled.
+These wrap miles' stock filters because these recipes' Sample.reward is a dict ({"env", "train"}) and is None for an
+unscored sample, which would crash the stock filter (and, under fully-async, the rollout worker loop). Dropped groups
+are replaced with fresh prompts, not recycled.
 
-Transport failures (check_no_aborted_no_transport_failure*): a gym /run that
-failed for infrastructure reasons - env engine worker crash/respawn/timeout,
-adapter 5xx, a gym-side exception of any kind - leaves the sample with
-metadata["env_metrics"]["run_transport_failed"] truthy (miles_agent.agent_bridge)
-and no env reward, so reward_routing scores it 0.0. That 0.0 is NOT environment
-feedback (the policy never received a verdict), so the whole group is dropped
-and re-sampled instead of training as a failed episode. Genuine env feedback -
-invalid actions, no-op clicks, bad purchases, low scores - is never filtered.
+check_no_aborted_no_transport_failure*: a group with a transport failure (a /run that failed for infrastructure
+reasons: metadata["env_metrics"]["run_transport_failed"], scored 0.0 by reward_routing) is dropped and resampled,
+because that 0.0 is not environment feedback. Genuine env feedback is never filtered.
 """
 
 from miles.rollout.filter_hub.base_types import DynamicFilterOutput

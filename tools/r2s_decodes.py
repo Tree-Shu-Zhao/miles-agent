@@ -3,41 +3,20 @@
 
 A cell is reported from its final checkpoint under three decodes, one run each: the arm's last
 in-training eval (its training seed, 42) and two eval_ckpt.py passes over the same weights (seeds 43
-and 44; the paper's own cells ran 42 / 1001 / 1002, the seeds only naming independent decodes). miles
-prints every eval metrics dict it logs as one line of the job log
-(3rdparty/miles/miles/ray/rollout/metrics.py:55, ``eval <rollout_id>: {...}``), so the decodes are
-read from the logs whether or not wandb was on; a run's LAST eval record is its decode, the links of
-a resumed arm oldest first. Per slice: the mean and std over the decodes and the values themselves;
-a recipe with seen / unseen splits (ALFWorld, ScienceWorld) adds their mean per decode, the paper's
-table entry (WebShop's entry is the ``webshop`` slice alone; the pool slice is diagnostic).
+and 44; the paper's own cells ran 42 / 1001 / 1002, the seeds only naming independent decodes). Each
+decode is read from its job log (miles prints each eval dict as ``eval <rollout_id>: {...}``); a run's
+last eval record is its decode. Per slice: the mean, the std and the values; recipes with seen / unseen
+splits also get their mean per decode (the paper's table entry). --ddof 1 (default) is the sample std;
+--ddof 0 is the population std. A ``won`` printed as ``nan`` is shown, left out of the mean, and WARNed.
 
-The estimator: --ddof 1 (default) is the sample std (n - 1, statistics.stdev), the summary the paper
-tables were filled from (the text says "mean +- std over the three decodes" and names no estimator);
---ddof 0 is the population std (statistics.pstdev). A ``won`` miles printed as ``nan`` (no sample
-scored) is shown as ``nan`` for that decode and left out of the mean and std, with a WARN line.
-
-Three checks guard the entry. An arm's decode must be the eval of its final step: with --num-rollout N
-(default 150, the presets') a run holding training-step records whose last eval is not rollout N - 1
-gets ``WARN <run>: final eval is rollout <r>, expected <N - 1>`` (a cut-short chain); an eval-only pass
-(eval_ckpt.py, --eval-base) holds no training record and miles dispatches its one eval as rollout 0
-(train.py:115-117). A run's logs must hold the wrapper's JOB_PASS line (Contract D, docs/cluster.md: the wrapper
-echoes ``JOB_PASS_miles_run_<RUN_TAG>`` once the entry returned 0, itself and so without a task label; a
-chain's requeued link carries it): without one the run died, and an arm that died inside its first
-rollout looks like an eval-only pass (one eval record, no training record), hence ``WARN <run>: no
-JOB_PASS in its logs (the run did not finish)``. And an eval line is one logger write of several KB, past
-the pipe's atomic size, so a task launcher that prefixes task labels (``0: ``) splits it in pieces and whole records of the same task land between them
-(ray's forwarded actor lines, the driver's own timer lines, xtrace). The pieces are joined back around
-those records, and a joined dict is the eval only when every key
-is ``eval/...`` (a foreign tail piece can close it early); an eval record that never closes is counted in
-its run's header line, ``unparsed=<n>``, and a nonzero count means the decode printed may be an earlier
-eval than the run's last.
+WARN lines flag a run whose last eval is not its final step (--num-rollout, default 150), a run without the
+wrapper's JOB_PASS line (it did not finish), and eval records split by a task-label prefix that could not be
+joined back (``unparsed=<n>`` in the run's header line).
 
     python3 tools/r2s_decodes.py --runs r2s_alf1 r2s_alf1_d43 r2s_alf1_d44       # one RUN_TAG per decode
     python3 tools/r2s_decodes.py --logs run_11.log run_12.log run_13.log         # one job log per decode
 
---runs resolves a RUN_TAG to its job logs under --runs-dir (default $RUNS_DIR, else $MILES_AGENT_RESULTS/runs): the
-entry writes <tag>_gym_<jobid>.log per link of the chain and the job log is run_<jobid>.log, or
-miles_run_<jobid>.log when the wrapper set its own log name.
+--runs finds a RUN_TAG's job logs under --runs-dir (default $RUNS_DIR, else $MILES_AGENT_RESULTS/runs).
 """
 
 from __future__ import annotations

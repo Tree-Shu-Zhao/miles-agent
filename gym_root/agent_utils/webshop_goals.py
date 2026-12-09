@@ -1,20 +1,14 @@
 """Content identity for WebShop goals (stdlib only).
 
-A WebShop "question" is a goal dict the engine builds at boot from the product
-catalog (instruction text = the question; target asin, required attributes,
-required options and price cap = the rubric ``get_reward`` scores against). The
-engine keeps those goals in a seed-shuffled list, so a list position is NOT a
-stable identity: change the goal seed, the catalog file or the goal code and
-position 37 is another question. The frozen datasets under
-``recipes/webshop/data`` therefore address goals by CONTENT:
+The engine keeps its goals in a seed-shuffled list, so a list position is not a stable identity: another goal seed,
+catalog or goal code makes it another question. The frozen datasets under ``recipes/webshop/data`` therefore address
+goals by content:
 
   goal_id            = sha1(canonical JSON of the scoring-relevant fields)[:16]
   goals_set_digest   = sha1("\\n".join(sorted(goal_ids)))[:16]  (order-free)
 
-Shared by the py3.10 engine (``env_servers/webshop``, which resolves goal_id ->
-list index and serves ``GET /goals``), the py3.13 adapter tests, and
-``recipes/webshop/prepare_data.py`` (which runs under the bare container python3
-and imports this module by path). Keep it stdlib-only and import-side-effect free.
+Used by the py3.10 engine (``env_servers/webshop``), the py3.13 adapter tests and ``recipes/webshop/prepare_data.py``
+(bare python3, imports this module by path), so keep it stdlib-only and free of import side effects.
 """
 
 from __future__ import annotations

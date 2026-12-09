@@ -1,39 +1,20 @@
-"""TMax-15K, or TMax-13K v1.1, as Harbor tasks (the trial server's HARBOR_DATASET), and the recipe's rows of those
-whose image is in ``--images`` (one image a line).
+"""TMax-15K or TMax-13K v1.1 as Harbor tasks (HARBOR_DATASET), and the rows of those whose image is in --images.
 
-    # allenai/tmax-15k-open-instruct: data/train-00000-of-00001.parquet and task-data.tar.gz, extracted
     python recipes/tmax/prepare.py tasks --parquet train.parquet --task-data <task-data dir> --out <dataset dir>
-    # harbor:tmax/tmax-13k-v1.1@v1.1, its task dirs (NeMo-RL's prepare_v1_1.py stages them under source/tmax-v1-1)
     python recipes/tmax/prepare.py tasks-v1.1 --source <v1.1 task dirs> --out <dataset dir>
     python recipes/tmax/prepare.py rows --dataset <dataset dir> --images <image list> --out train.jsonl \
         [--order <image list>]
 
-``tasks``: one Harbor task a row (its dir named by the row's task_id): instruction.md and tests/test.sh as TMax's
-task data has them, and a task.toml of the row's prebuilt image (env_config.image; its setup.sh is baked in, so it
-is not run) with TMax's sandbox limits: 4 GB of memory, the tests 600 s; and cpus = 1, which OpenSandbox applies as a
-hard limit (TMax had none). Each row's user message is checked to be vanillux's (miles_harbor.vanillux.render_instance)
-of the instruction, so the harness gives the model the prompt TMax trained on.
+``tasks``: one Harbor task a row of allenai/tmax-15k-open-instruct, on the row's prebuilt image with TMax's limits
+(4 GB, tests 600 s) and cpus = 1; each row's user message is checked to be vanillux's rendering of the instruction.
+``tasks-v1.1``: each published task as it is, with NeMo-RL's prepare_v1_1.py changes: docker_image taken from
+[metadata], tests 600 s (TRAIN_VERIFIER_TIMEOUT), the Dockerfile kept as an OpenSandbox overlay, setup.sh dropped.
+Any other change to a task is a FATAL.
+``rows``: miles_harbor.rows' rows of the tasks whose image is in --images (one image a line: what the sandboxes' store
+holds). With --order (the store's import order) the rows follow that order, so a run resumed with
+--no-rollout-shuffle on a grown store meets no task twice. A store with none of the images is a FATAL.
 
-``tasks-v1.1``: each published task as it is (instruction.md, tests/, task.toml: 2 GB, 1 CPU, internet on, the
-agent's 600 s), its dir named as Harbor names the task (``<task_id>-v1.1``), with three changes, as NeMo-RL's
-tmax_harbor/prepare_v1_1.py makes them: task.toml's ``[environment] docker_image`` is its ``[metadata]`` one (the
-release names the image there alone); the tests get 600 s (TRAIN_VERIFIER_TIMEOUT); and environment/ keeps the
-Dockerfile without its docker-compose.yaml (a ``main`` service and the platform alone), which OpenSandbox applies as
-an overlay (miles_harbor.opensandbox_env.dockerfile_overlay: its RUN line makes /logs/verifier and links /app to
-/workspace in an image without /app). setup.sh is dropped: the image has run it. A Dockerfile that is not an overlay
-of the task's image, or a task.toml changed in more than those fields, is a FATAL.
-
-``rows``: miles_harbor.rows' rows (prompt: the instruction; metadata: instance_id, max_episode_steps 64, TMax's tool
-calls) of the tasks whose image is in ``--images`` (one image reference a line, ``docker://org/img:tag`` or
-``org/img:tag``, an untagged one being ``:latest``: the images the sandboxes' store holds); the recipe shuffles
-them (--rollout-shuffle, seed 42). With ``--order`` (one image a
-line: the list the store was imported from, a seeded shuffle of the images) the rows come in that order instead, an
-image's tasks by name, for the recipe's --no-rollout-shuffle: as the import goes on, a store's rows extend the rows
-of the store before it, so a run resumed on the longer rows (miles keeps its offset into them) meets no task twice.
-A store that holds none of the tasks' images is a FATAL: no rows file of 0 rows is written.
-
-Run it with Harbor and miles_harbor importable (gym_root/miles_harbor's venv,
-PYTHONPATH=gym_root:gym_root/miles_harbor).
+Run it with Harbor and miles_harbor importable (PYTHONPATH=gym_root:gym_root/miles_harbor).
 """
 
 import argparse

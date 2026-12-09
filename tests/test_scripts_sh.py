@@ -1,21 +1,14 @@
 """The public scripts (scripts/**/*.sh) without a GPU, a scheduler or the real tools: fake commands on a temp PATH
-(the fake-command idiom of the old job tests) that log every call as a JSON line and answer from a JSON state file
-(the state-file idiom), run under the SYSTEM bash (R24: a Mac's /bin/bash 3.2 is what a student
-has, so no bash 4 construct may hide on a tested path), plus the static gates every new public file passes:
-`bash -n`, no `rm` line, no site literal. This module is the harness the later split commits extend
-(lib/gym_ladder.sh, run_local.sh, serve_model.sh, stop_all.sh, ...): the helpers below are theirs too.
+log every call as a JSON line and answer from a JSON state file. Scripts run under the SYSTEM bash (a Mac's bash
+3.2, so no bash 4 construct may hide on a tested path). Static gates for every public file: `bash -n`, no `rm`
+line, no site literal.
 
-Harness rules (fixer passes 2 and 3 of the I2a spec):
-  * a bare `kill` in a script is bash's BUILTIN (functions -> builtins -> PATH), so no script line `kill ...`
-    ever reaches the fake; the fake is reached only through `xargs kill`, logs AND delivers the signal; tests
-    assert the EFFECT (`_pid_gone`) or a static property of the script text, never a logged `kill`;
-  * `_pid_gone` is valid only for a pid that is not an unreaped child of pytest: POSIX kill(pid, 0) succeeds on
-    a zombie until its parent waits, so a direct child of the test is poll()ed / wait()ed, never `_pid_gone`'d;
-    `_spawn_sleeper` therefore spawns through a short-lived intermediate interpreter, which makes the sleeper an
-    orphan that init reaps on death (stdio DEVNULL: a sleeper inheriting the captured pipes hangs the
-    intermediate), and the fixture only KILLs survivors;
-  * the fake `sleep` returns at once unless state["sleep_cap_s"] says otherwise (the stop_all test and the serve
-    `--stop` case set 0.3 s, so a just-TERMed orphan's zombie window is closed before a script's survivor probe).
+Harness rules:
+  * a bare `kill` in a script is bash's builtin and never reaches the fake (only `xargs kill` does): assert the
+    effect (`_pid_gone`) or the script text, never a logged `kill`;
+  * `_pid_gone` is valid only for a pid that is not pytest's unreaped child (kill(pid, 0) succeeds on a zombie):
+    `_spawn_sleeper` orphans its sleeper through a short-lived intermediate interpreter;
+  * the fake `sleep` returns at once unless state["sleep_cap_s"] says otherwise.
 """
 
 import hashlib

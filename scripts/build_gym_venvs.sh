@@ -1,41 +1,21 @@
 #!/bin/bash
-# scripts/build_gym_venvs.sh — the prebuilt NeMo Gym venv stack a run starts its servers from when GYM_VENV_ROOT is
-# set (scripts/start_gym.sh, scripts/lib/gym_ladder.sh: `$GYM_VENV_ROOT/gym_main_venv/bin/gym` plus the flags
-# +skip_venv_if_present=true +uv_venv_dir=$GYM_VENV_ROOT/gym_venvs +uv_cache_dir=$GYM_VENV_ROOT/uv_cache). The flat
-# layout under ONE root:
-#   <root>/gym_main_venv                          the parent venv (uv sync --locked in 3rdparty/Gym)
-#   <root>/gym_venvs/<type>/<name>/.venv          one venv per server, the uv_venv_dir layout gym expects
-#   <root>/uv_python                              CPython 3.13.14 (uv-managed)
-#   <root>/uvbin                                  uv / uvx (written only when GYM_TAR packages the root)
-#   $BUILD_DIR/uv_cache, $BUILD_DIR/uvboot        the wheel cache and the bootstrap uv (BUILD_DIR default = <root>;
-#                                                 the cache rides in the tar and is mounted as <root>/uv_cache)
-# THE ROOT MUST EQUAL THE PATH THE VENVS WILL RUN FROM: uv venvs are not relocatable (shebangs, activate, pyvenv.cfg
-# and the editable .pth files bake absolute paths), so build at the GYM_VENV_ROOT the runs will use. Needs network (uv
-# downloads the interpreter and the wheels). Gym's own per-server installer is bypassed: every venv carries nemo-gym
-# editable from the pinned 3rdparty/Gym checkout next to this repo's servers, and under +skip_venv_if_present=true a
-# server whose venv is missing tries to install itself at boot (offline, that fails).
+# scripts/build_gym_venvs.sh — build the prebuilt NeMo Gym venv stack that a run starts its servers from when
+# GYM_VENV_ROOT is set (scripts/lib/gym_ladder.sh). Layout under one root:
+#   <root>/gym_main_venv                    the parent venv (uv sync --locked in 3rdparty/Gym)
+#   <root>/gym_venvs/<type>/<name>/.venv    one venv per server, each with nemo-gym editable from 3rdparty/Gym
+#   <root>/uv_python, <root>/uvbin          CPython 3.13.14 and uv / uvx (uvbin only with GYM_TAR)
+# uv venvs are not relocatable: build at the GYM_VENV_ROOT the runs will use. Needs network.
 #
 #   scripts/build_gym_venvs.sh [--dry-run] [--verify] [<root>] [<server>...]
-#     <root>        an absolute path; default GYM_VENV_ROOT, else $REPO/.gym_venvs (git-ignored); a job wrapper passes
-#                   its mount root as the argument
+#     <root>        an absolute path; default GYM_VENV_ROOT, else $REPO/.gym_venvs
 #     <server>...   a subset of: wiki_search tool_call_agent alfworld_env webshop_env scienceworld_env env_loop_agent
-#                   openai_model legacy_agent (default: all eight, in that order)
-#     --verify      after the build: every venv resolves bin/python, has bin/activate and imports nemo_gym from the
-#                   checkout; the per-server import probes; the ScienceWorld real-JVM episode through the server
-#                   (SCIW_REAL_JVM_OK; JDK = SCIENCEWORLD_JAVA_HOME / SCIW_JAVA_HOME / JAVA_HOME / $TOOLS_DIR/jdk-17 in
-#                   the ladder's order (scripts/lib/common.sh scienceworld_java_home), else the java on PATH; jar =
-#                   SCIENCEWORLD_JAR / SCIW_JAR, else the wheel's); the offline boot probe of the wiki_search config with the prebuilt
-#                   venvs, which must run no installer (GYM_BOOT_OK; placeholder train/validation rows are copied from
-#                   example.jsonl when absent, scripts/fetch_data.sh search_r1 moves them aside)
-#     GYM_TAR       set: the root is packaged as $GYM_TAR.partial (gym_main_venv gym_venvs uv_python uvbin, plus
-#                   $BUILD_DIR/uv_cache); the caller renames it into place
-#     BUILD_DIR     scratch for uv_cache and the bootstrap uv (default <root>); a wrapper passes its node-local dir
-#     UV_BIN        a specific uv to build with (default: a current uv is bootstrapped into $BUILD_DIR/uvboot — the
-#                   box's or the image's uv may predate the 3.13.14 build in uv's interpreter catalog — and reused
-#                   when it is already there)
-#   --dry-run (also DRY_RUN=1) prints every step as `DRY_RUN <label>: <argv>` (a `DRY_RUN cwd: <dir>` line precedes a
-#   step that runs inside a project dir, `DRY_RUN env: KEY=VALUE` lists the uv environment) and exits 0 before any
-#   side effect; every failure prints `FATAL: <text>` first; the build ends with GYM_VENVS_OK root=<root> servers=<n>.
+#                   openai_model legacy_agent (default: all eight)
+#     --verify      after the build: import probes per venv, a real-JVM ScienceWorld episode (SCIW_REAL_JVM_OK) and
+#                   an offline boot probe of the wiki_search config that must run no installer (GYM_BOOT_OK)
+#     --dry-run     (also DRY_RUN=1) print each step as `DRY_RUN <label>: <argv>` and exit 0 before any side effect
+#   Knobs: GYM_TAR (package the root as $GYM_TAR.partial), BUILD_DIR (scratch for uv_cache and the bootstrap uv;
+#   default <root>), UV_BIN (default: a current uv bootstrapped into $BUILD_DIR/uvboot).
+#   Failures print `FATAL: <text>`; the build ends with GYM_VENVS_OK root=<root> servers=<n>.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

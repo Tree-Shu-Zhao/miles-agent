@@ -2,24 +2,16 @@
 
 A prompt module holds words only:
 
-    SYSTEM             the system message. ``{example_call}`` marks where one example
-                       call of the row's action tool goes, in the model's own markup;
-                       ``{example_call:<label>}`` marks one of several.
+    SYSTEM             the system message; ``{example_call}`` (or ``{example_call:<label>}``) marks where an
+                       example call of the row's action tool goes, in the model's own markup.
     EXAMPLE_ARGUMENTS  that example call's arguments (required with ``{example_call}``).
     EXAMPLE_CALLS      ``{<label>: arguments}`` for the labelled placeholders.
-    TURNS              optional demonstration turns after the system message: user,
-                       assistant (``content`` plus ``tool_calls`` as
-                       ``[{"name", "arguments"}]``) and tool (``content``) messages.
+    TURNS              optional demonstration turns: user, assistant (``content``, ``tool_calls``) and tool.
 
-The recipe's prepare_data.py owns the rows, the tool schema and the split layout; it
-calls load() for the module and render() for the messages. The rendered messages are
-role/content only, because the agents forward nothing else (agent_utils.chat_dialect):
-every call and every tool result is written as the policy model's chat template would
-write it, and render() re-renders the whole prompt both ways to prove the bytes equal,
-so a prompt file never spells out a markup and one file serves every model family.
-
-Selection: ``--prompt <name>`` on prepare_data.py (``PROMPT=<name>`` on the training entry); each
-recipe names its default. Runs under the bare container python3 like prepare_data.py.
+prepare_data.py owns the rows and the tool schema and calls load() and render(). The rendered messages are
+role/content only: render() writes every call and tool result as the policy model's chat template would and checks
+the bytes, so one prompt file serves every model family. Selected with ``--prompt <name>`` (``PROMPT=<name>`` on
+the training entry).
 """
 
 from __future__ import annotations

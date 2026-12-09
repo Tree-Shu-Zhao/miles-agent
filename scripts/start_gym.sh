@@ -1,23 +1,16 @@
 #!/bin/bash
-# Start nemo-gym servers in the foreground, for local dev and for the env host of a split run.
+# scripts/start_gym.sh — start nemo-gym servers in the foreground, for local dev and for the env host of a split run.
 #
 #   scripts/start_gym.sh [--dry-run] <recipe> [+override ...]
-#       recipe = alfworld | scienceworld | webshop | search_r1: scripts/lib/gym_ladder.sh picks the config, the
-#       agent port and the pre-gym services (webshop's engine, scienceworld's jar + JDK, search_r1's data links),
-#       renders gym_root/env.yaml, boots the servers, prints `GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT` and
-#       waits (TERM / INT stop them). Knobs: RUN_TAG (default gym; the log is $RUNS_DIR/<RUN_TAG>_gym_<JOB_ID>.log),
-#       GYM_VENV_ROOT (prebuilt venvs; unset = `uv run` from 3rdparty/Gym), NEMO_GYM_PORT (8200), POLICY_MODEL /
-#       POLICY_HF, MILES_AGENT_{MODELS,DATA,RESULTS} and local.env (scripts/lib/common.sh); search_r1 needs
-#       RETRIEVER_URL; every other knob is documented in gym_ladder.sh. Further +key=value words are extra gym
-#       overrides (word-split: no spaces in a value). tmax starts no gym (AGENT_SERVER_URL names its agent server).
+#       recipe = alfworld | scienceworld | webshop | search_r1 (scripts/lib/gym_ladder.sh): starts the pre-gym services
+#       and the servers, prints `GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT` and waits (TERM / INT stop them).
+#       Extra +key=value words are gym overrides (no spaces in a value). tmax starts no gym. Knobs: RUN_TAG (default
+#       gym), GYM_VENV_ROOT, NEMO_GYM_PORT (8200), POLICY_MODEL / POLICY_HF, RETRIEVER_URL (search_r1), local.env;
+#       the rest are documented in gym_ladder.sh.
 #   scripts/start_gym.sh [<gym args> ...]
-#       The legacy form (no recipe): wiki_search + tool_call_agent by default; GYM_CONFIG (absolute path — gym runs
-#       from 3rdparty/Gym) swaps the server set and every argument goes to `gym env start`, e.g.
-#         GYM_CONFIG=$PWD/gym_root/resources_servers/alfworld_env/configs/alfworld.yaml ALFWORLD_DATA=~/alfworld_data scripts/start_gym.sh
-#       Requires gym_root/env.yaml (copy env.yaml.example; policy_base_url there is a dummy — every /run carries
-#       its own per-episode policy_base_url override).
-#   --dry-run anywhere (or DRY_RUN=1): print `DRY_RUN gym: <argv>`, `DRY_RUN env: KEY=VALUE` and `DRY_RUN cwd:
-#       <dir>`, start nothing, exit 0 (both forms). -h / --help prints this text.
+#       the legacy form: wiki_search + tool_call_agent, or the config GYM_CONFIG names (an absolute path); the
+#       arguments go to `gym env start`. Needs gym_root/env.yaml (copy env.yaml.example).
+#   --dry-run anywhere (or DRY_RUN=1): print the `DRY_RUN gym:` / `env:` / `cwd:` lines, start nothing, exit 0.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

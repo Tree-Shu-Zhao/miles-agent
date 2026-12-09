@@ -1,29 +1,14 @@
 """Shared session-Gymnasium base for the env resources servers (alfworld_env, webshop_env, scienceworld_env).
 
-One episode = one signed-cookie session (upstream GymnasiumServer machinery):
-/reset creates the episode, /step plays the FIRST ``act`` tool call of the
-model turn (structured ``{"command": ...}`` arguments; no text parsing), and
-the base /step endpoint auto-closes the session on a terminal or truncated
-step. This module owns everything that is env-agnostic about that protocol so
-the two env servers only implement the env mechanics:
+One episode = one signed-cookie session: /reset creates it, /step plays the FIRST ``act`` tool call of the turn
+(structured ``{"command": ...}`` arguments, no text parsing), and a terminal or truncated step closes it. This module
+holds the env-agnostic part: the config, the session state, the shared helpers, the /reset /step /close /finalize
+templates and the TTL sweeper. Each env implements ``_do_reset`` / ``_do_step`` / ``_release_state`` (and
+``_settle_unfinished`` to score an agent-side stop).
 
-- ``SessionGymConfig``: the config fields every session env has.
-- ``BaseSessionState``: counters, the per-session lock and ``last_access``.
-- ``extract_command`` / ``truncate_obs`` / ``format_fault_hint``: the pure
-  helpers both envs used to carry as copies.
-- ``SessionGymnasiumServer``: the /reset and /step templates (session-id
-  handling, ``max_episode_steps`` parsing, re-reset frees the old episode,
-  per-session lock with liveness re-check, done-replay guard, format-fault
-  hint, budget/truncation, failed-step eviction), the /close and /finalize
-  endpoints and the TTL sweeper. Envs fill in ``_do_reset`` / ``_do_step`` /
-  ``_release_state`` (and ``_settle_unfinished`` to score an agent-side stop).
-
-Failure semantics (user decision, frozen): env feedback — invalid actions,
-no-op clicks, bad purchases, low scores — is never filtered or reshaped here.
-Only infrastructure failures raise: an exception out of ``_do_step`` evicts
-the session and releases its resources immediately (instead of leaving a
-half-played episode to the TTL sweeper) and propagates as a 5xx, which the
-agent turns into ``run_transport_failed`` so the trainer drops the group.
+Failure semantics: env feedback (invalid actions, bad purchases, low scores) is never filtered or reshaped. Only
+infrastructure failures raise: an exception from ``_do_step`` evicts the session and answers a 5xx, which the agent
+reports as ``run_transport_failed`` so the trainer drops the group.
 """
 
 import asyncio

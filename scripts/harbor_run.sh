@@ -1,49 +1,32 @@
 #!/bin/bash
-# scripts/harbor_run.sh — one Harbor evaluation (`harbor run`) of a dataset with a harness of miles_harbor.harnesses
-# (or one of Harbor's own agents), and its summary: the job config built from the knobs below, the run, the job dir
-# copied to --out with a summary, and these lines on stdout:
-#   HARBOR_JOB_CONFIG <json>                 the job config (the agent's env values masked)
-#   HARBOR_RUN_EXIT rc=<n>                   `harbor run`'s exit code
+# scripts/harbor_run.sh — one Harbor evaluation (`harbor run`) of a dataset with a miles_harbor.harnesses harness (or
+# one of Harbor's own agents): the job config built from the knobs below, the run, the job dir copied to --out with a
+# summary, and on stdout:
+#   HARBOR_JOB_CONFIG <json>       (the agent's env values masked)
+#   HARBOR_RUN_EXIT rc=<n>
 #   HARBOR_SUMMARY trials= scored= passed= mean_reward= errors=
-#   HARBOR_AGENT_STATS <key>_median= <key>_max= ...      HARBOR_EXCEPTION <type> <count>
-#   HARBOR_NOT_PASSED <task> reward= exception=          one per trial that did not pass (or raised)
-#   HARBOR_RESULTS <out dir>                 last; a `harbor run` that failed then ends in FATAL with its code
+#   HARBOR_AGENT_STATS ... / HARBOR_EXCEPTION <type> <count> / HARBOR_NOT_PASSED <task> reward= exception=
+#   HARBOR_RESULTS <out dir>       last; a failed `harbor run` then ends in FATAL with its code
 # A USR1 or TERM interrupts Harbor (which stops its sandboxes); the summary still runs.
 #
 #   scripts/harbor_run.sh [--dry-run] --out <dir> [--provider <yaml>] [<data files...>]
-#   <data files>   rows whose metadata.instance_id name the tasks to run, joined with HARBOR_TASKS (default: every
-#                  task of the dataset)
-#   --provider     a sandbox backend's provider yaml (HARBOR_PROVIDER; not for Harbor's docker environment)
-#   --dry-run      print HARBOR_JOB_CONFIG and `DRY_RUN harbor_run: <argv>`, exit 0: nothing run, nothing written
-#   -h / --help    this text
-# Knobs (scripts/lib/common.sh loads local.env first; the environment wins)
-#   HARBOR_DATASET          required: <name>@<version> (the registry), <org>/<name>[@<ref>] (the Hub) or /a/dir of
-#                           task dirs
-#   HARBOR_TASKS            comma-separated task names or globs to keep; HARBOR_N_TASKS a cap
-#   HARBOR_AGENT            the agent (default oracle): one of Harbor's own by name, or with HARBOR_HARNESS_LOCAL=1 a
-#                           harness of miles_harbor.harnesses by its class (installed from its pack); a harness that
-#                           runs beside the sandbox (no pack) is always taken by its class; HARBOR_AGENT_IMPORT_PATH
-#                           any class instead
-#   HARBOR_ENDPOINT_FILE    a JSON {"base_url": ..., "model": ...} of the model server the harness calls (through its
-#                           ENDPOINT binding); HARBOR_MODEL the model name, HARBOR_AGENT_ENV env over the binding's
-#                           (a JSON object; its values land in the results' job.yaml: no real secret)
-#   HARBOR_AGENT_KWARGS     the agent's kwargs (a JSON object)
-#   HARBOR_N_ATTEMPTS       1; HARBOR_N_CONCURRENT 32 trials at once
-#   HARBOR_VERIFY           1; 0: no verifier, the agent's run alone
-#   HARBOR_REPORT           a module run on the job dir after the summary (`python -m <module> <job dir>`, into
-#                           report.txt)
-#   HARBOR_ENVIRONMENT_IMPORT_PATH   the sandbox backend, Harbor's environment.import_path: empty = Harbor's docker
-#                           environment; a sandbox backend's <module>:<Class> is passed through as it is; with
-#                           --provider its kwargs are {sandbox_provider, layer_cache} (HARBOR_LAYER_CACHE, default 1)
-#   HARBOR_ENVIRONMENT_KWARGS   the backend's kwargs without a provider, a JSON object
-#   HARBOR_WORK_DIR         Harbor's working dir: home/ (its caches), jobs/, tasks/ (downloads); default <out>/work
-#   HARBOR_PYTHON           the interpreter with harbor and miles_harbor installed (default $PYTHON); HARBOR_BIN its
-#                           `harbor` command (default: harbor on PATH)
-#   HARBOR_PACK_ROOT        where the harness packs are (read by miles_harbor.harnesses in Harbor's process); default
-#                           $HOME/.cache/miles-harness of the account's HOME, resolved and exported here before Harbor
-#                           gets <work dir>/home as its HOME
-#   RUN_TAG                 the job's name (default: the out dir's name), Harbor's RUN_TAG too (a sandbox backend's
-#                           label of the job's sandboxes: miles_harbor.opensandbox_env's)
+#     <data files>   rows whose metadata.instance_id name the tasks (default: every task of the dataset)
+#     --provider     a sandbox backend's provider yaml (HARBOR_PROVIDER)
+#     --dry-run      print HARBOR_JOB_CONFIG and `DRY_RUN harbor_run: <argv>`, exit 0
+# Knobs (environment, then local.env)
+#   HARBOR_DATASET          required: <name>@<version>, <org>/<name>[@<ref>] or a dir of task dirs
+#   HARBOR_TASKS            task names or globs to keep; HARBOR_N_TASKS a cap
+#   HARBOR_AGENT            default oracle; with HARBOR_HARNESS_LOCAL=1 a miles_harbor.harnesses class;
+#                           HARBOR_AGENT_IMPORT_PATH any class instead
+#   HARBOR_ENDPOINT_FILE    JSON {"base_url": ..., "model": ...} of the model server; HARBOR_MODEL; HARBOR_AGENT_ENV
+#                           (JSON; it lands in job.yaml: no secrets); HARBOR_AGENT_KWARGS (JSON)
+#   HARBOR_N_ATTEMPTS (1), HARBOR_N_CONCURRENT (32), HARBOR_VERIFY (1; 0 = no verifier)
+#   HARBOR_REPORT           a module run on the job dir after the summary, into report.txt
+#   HARBOR_ENVIRONMENT_IMPORT_PATH, HARBOR_ENVIRONMENT_KWARGS, HARBOR_LAYER_CACHE (1)   the sandbox backend
+#                           (empty = Harbor's docker environment)
+#   HARBOR_WORK_DIR (default <out>/work), HARBOR_PYTHON, HARBOR_BIN, HARBOR_PACK_ROOT (default
+#                           $HOME/.cache/miles-harness)
+#   RUN_TAG                 the job's name (default: the out dir's name)
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

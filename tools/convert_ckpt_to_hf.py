@@ -1,26 +1,15 @@
 #!/usr/bin/env python3
-"""torch_dist -> HF export for this pin's checkpoint layout (no common.pt); or, with --input-hf-dir, the finishing of an
-HF export the run wrote itself (miles --save-hf, for the Megatron-Bridge models such as Nemotron-H that the torch_dist
-converters do not know): its shards and index are copied as they are, then finished and checked as below.
+"""torch_dist -> HF export for this pin's checkpoint layout (no common.pt); or, with --input-hf-dir, finish an HF
+export the run wrote itself (miles --save-hf, for Megatron-Bridge models such as Nemotron-H).
 
-tools/convert_torch_dist_to_hf.py reads the megatron args namespace from the
-checkpoint's common.pt, but this pin's saver writes pure DCP shards
-(__N_0.distcp + .metadata + metadata.json{sharded_backend,...}) with no
-common.pt anywhere. The conversion itself only consults static model-shape
-fields (num_layers, hidden_size, num_attention_heads, num_query_groups,
-kv_channels, vocab_size, num_experts, untie flag), all of which are encoded
-in scripts/models/<model>.py model_args(). Synthesize the namespace from that
-script and reuse the tool's own load/convert/save machinery verbatim.
+miles' tools/convert_torch_dist_to_hf.py reads the Megatron args from the checkpoint's common.pt, which this pin's
+saver does not write. The conversion needs only static model-shape fields, so the namespace is synthesized from
+scripts/models/<model>.py's model_args() and the tool's own load/convert/save is reused as is.
 
---fill-from-origin copies the tensors the origin checkpoint has and the export
-lacks, which the trained Megatron model does not hold (Qwen3.5's vision tower
-and MTP layer), into one more shard, so that the export loads as the origin's
-architecture does. --origin-dtypes casts each exported tensor to the origin's
-dtype for it (Qwen3.5 stores its GDN norms in fp32; Megatron trains them in
-bf16, so the cast loses nothing). --check-origin then requires the export's
-names to be the origin's, each tensor of the origin's shape and dtype, and
-reports how far the trained tensors moved from the origin's (relative L2;
---max-rel-diff fails a wrongly mapped tensor).
+  --fill-from-origin  copy the tensors the trained model lacks (Qwen3.5's vision tower and MTP layer) from the origin.
+  --origin-dtypes     cast each tensor to the origin's dtype (Qwen3.5's GDN norms are fp32).
+  --check-origin      require the origin's names, shapes and dtypes, and report each tensor's relative L2 change
+                      (--max-rel-diff fails a wrongly mapped tensor).
 """
 
 import argparse
@@ -123,7 +112,9 @@ def convert_torch_dist(tool, args):
         )
         print(f"dropped {len(markers)} linear-attention layout markers (version {LINEAR_ATTN_LAYOUT})")
 
-    tool.save_tensors(margs, args.model_name, state_dict, args.output_dir, args.chunk_size)
+    # the converters take the model's args as .backend and the origin as .hf_checkpoint (as the tool's main does)
+    conversion_args = argparse.Namespace(backend=margs, hf_checkpoint=args.origin_hf_dir)
+    tool.save_tensors(conversion_args, args.model_name, state_dict, args.output_dir, args.chunk_size)
 
 
 def fill_from_origin(origin_dir, output_dir):

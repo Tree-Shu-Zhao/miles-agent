@@ -1,57 +1,23 @@
 # pyright: reportMissingImports=false
-"""scienceworld recipe launcher: Miles <-> env_loop_agent GRPO
-on the scienceworld_env environment.
+"""scienceworld recipe launcher: Miles <-> env_loop_agent GRPO on the scienceworld_env environment.
 
-ScienceWorld campaign (env #4, the R2S paper's fourth environment): elementary-science
-text tasks over the Gymnasium reset/step protocol - the model calls the `act` tool
-once per turn with a command composed from the action commands and objects the env
-lists, the env replies with the simulator feedback plus the updated lists, and the
-episode ends on completion or at the 30-step TCOD cap. The science config is carried
-over verbatim from the alfworld campaign (itself the search_r1 config: eps-clip-high
-0.28, adam-beta2 0.98) so curves are comparable arm-for-arm; the episode-shape knobs are
-alfworld's too (per-turn response 512 / context 32768 - see the inline notes at their
-definitions).
-64 prompts x 8 samples = 512 rollouts/step, global batch 512 (mu=1), lr 1e-6
-constant + warmup 142, KL 0.001 low_var_kl, clip 0.2/0.28, temp/top_p 1.0,
-500 steps, eval every 50 on the 274-task validation set (per-split slices).
+ScienceWorld (the R2S paper's fourth environment): elementary-science text tasks; the model calls the `act` tool once
+per turn, and an episode ends on completion or at the 30-step TCOD cap. The science config and episode shape are
+alfworld's (itself search_r1's), so curves compare arm-for-arm. Splits are TCOD-aligned (arXiv 2604.24005; see
+prepare_data.py): eval = scienceworld_seen (140, our addition) + scienceworld_unseen (134).
 
-Splits (TCOD-aligned, arXiv 2604.24005; recipes/scienceworld/prepare_data.py): train = the
-17 train task types x their first 50% variations (2294 tasks); scienceworld_seen = 140
-held-out variations of the train task types (our addition, TCOD has no seen-task eval);
-scienceworld_unseen = the first 134 rows of the frozen 1308-row TCOD test taskset (the 13
-unseen task types).
+Metrics: eval/* is the dense task score (the simulator's best score / 100, TCOD's reward). Success is env/won (the
+simulator's completion flag); partial credit is common, so read success rates from won, never from the score.
 
-Metrics: the eval/* top-level numbers are the env's dense task score - the episode's
-reward sum = the simulator's best score / 100, TCOD's reward in [0, 1]. Success is the
-simulator's completion flag, reported as env/won (the R2S paper's metric;
-docs/agentic_rl_metrics.md). Unlike alfworld's binary score the two differ here (partial
-credit is common), so success rates are read from won, never from the score.
-
-Topologies (--topology): colocated_1n | async_3n | fully_async_3n - see
-miles_agent/launcher.py for the drain/staleness semantics of each arm.
-
-Prerequisites:
-- A NeMo Gym deployment serving scienceworld_env + env_loop_agent
-  (scripts/start_gym.sh); point AGENT_SERVER_URL at the env_loop_agent server.
-  The scienceworld_env server hosts one warm JVM per worker process on the
-  pinned scienceworld.jar + JDK 17; the training entry hands it jar_path /
-  java_home / env_workers as gym overrides (docs/scienceworld_integration.md).
-- The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
-  engines' tool-call parser) follows --model-name (miles_agent/launcher.py
-  MODEL_FAMILIES; default Qwen3.5-4B).
-- Prompt/eval data from recipes/scienceworld/prepare_data.py --model <the
-  policy model's HF dir> (a prompt's act calls are the policy model's own markup).
-  The eval file must be scienceworld_eval274.jsonl: 274 rows in split blocks (140
-  valid_seen then 134 valid_unseen, in that order) - the per-split slices
-  below index into it.
+Needs a gym serving scienceworld_env + env_loop_agent (scripts/start_gym.sh; AGENT_SERVER_URL; JVM setup in
+docs/scienceworld_integration.md) and data from recipes/scienceworld/prepare_data.py --model <policy HF dir>. The eval
+file must be scienceworld_eval274.jsonl (140 seen then 134 unseen): the per-split slices index into it.
 
 Usage:
     AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
     python run.py --topology async_3n         # expects external ray, 3 nodes
-    python run.py --topology fully_async_3n   # expects external ray, 3 nodes
     python run.py --mode debug_rollout_only
-    # the training entry: RECIPE=scienceworld selects this recipe dir
-    #   RECIPE=scienceworld scripts/run_local.sh --run-tag <tag> [--topology ...]
+    RECIPE=scienceworld scripts/run_local.sh --run-tag <tag> [--topology ...]   # the training entry
 """
 
 import sys

@@ -1,63 +1,23 @@
 # pyright: reportMissingImports=false
-"""webshop recipe launcher: Miles <-> env_loop_agent GRPO
-on the webshop_env environment.
+"""webshop recipe launcher: Miles <-> env_loop_agent GRPO on the webshop_env environment.
 
-WebShop campaign (env #3): text shopping episodes over the Gymnasium reset/step
-protocol - the model calls the `act` tool once per turn (command = a WebShop
-action), the env replies the page + admissible actions, reward is the raw
-WebShop score at click[buy now]. The optimizer / loss / topology config is
-carried over verbatim from the search_r1 / alfworld campaigns
-(eps-clip-high 0.28, adam-beta2 0.98) so arms stay comparable; what differs is
-the batch shape (16 x 8 = 128 rollouts/step, global batch 128, vs 64 x 8 = 512
-there) and the episode-shape knobs (per-turn response 512 / context 32768 -
-see the ScriptArgs notes).
+WebShop shopping episodes: the model calls the `act` tool once per turn; the reward is the raw WebShop score at
+click[buy now]. The optimizer, loss and topologies are search_r1's / alfworld's; only the batch shape (16 x 8 = 128
+rollouts a step) and the episode shape (512 tokens a turn, context 32768) differ.
 
-16 prompts x 8 samples = 128 rollouts/step, global batch 128 (mu=1), lr 1e-6
-constant + warmup 142, KL 0.001 low_var_kl, clip 0.2/0.28, temp/top_p 1.0,
-500 steps by default (the campaign runs pass --num-rollout=250).
+Protocol (docs/webshop_integration.md): WEBSHOP_PROTOCOL (canonical, the default, or tcod) picks the split layout and
+must match the data's; the training entry regenerates the data with it. Eval: 1 sample a goal at temperature 0.4,
+4096 tokens a turn, every 50 steps. eval/<slice> is the mean task score; success is env/won (score == 1), never done.
 
-Protocol (docs/webshop_integration.md "TCOD protocol"): the split layout comes
-from WEBSHOP_PROTOCOL (env_servers/webshop/defaults.sh, default canonical = the
-WebShop paper's fixed held-out test idx 0..499; tcod = TCOD's layout) and must
-match what recipes/webshop/prepare_data.py emitted - the training entry
-regenerates the data with the same variable. Validation (TCOD-aligned):
-1 sample/goal at temperature 0.4 (TCOD Table 4/5), per-turn cap 4096 tokens
-(TCOD Table 5; training keeps 512), every 50 steps, seed 42. eval/<slice> =
-mean raw task_score; the success metric is env/won (score == 1). WebShop's
-done flag (buy now reached at any score) is NOT a success measure and is not
-exported.
+Env feedback (invalid actions, bad purchases) is always trained on; an infrastructure failure
+(env_metrics.run_transport_failed) drops and re-samples the whole group (miles_agent.dapo_filter), never trained as 0.
 
-Failure semantics: env feedback (invalid actions, no-op clicks, bad purchases,
-low scores) is always trained on. Infrastructure failures (engine worker
-crash/respawn/timeout, adapter 5xx, any gym /run failure) surface as
-env_metrics.run_transport_failed and the whole GRPO group is dropped and
-re-sampled by miles_agent.dapo_filter.check_no_aborted_no_transport_failure
-(never trained as reward 0).
-
-Topologies (--topology): colocated_1n | async_3n | fully_async_3n - see
-miles_agent/launcher.py for the drain/staleness semantics of each arm.
-
-Prerequisites:
-- A NeMo Gym deployment serving webshop_env + env_loop_agent
-  (the training entry under RECIPE=webshop starts it and the py3.10
-  engine server); point AGENT_SERVER_URL at the env_loop_agent server.
-- The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
-  engines' tool-call parser) follows --model-name (miles_agent/launcher.py
-  MODEL_FAMILIES; default Qwen3.5-4B).
-- Prompt/eval data from recipes/webshop/prepare_data.py --protocol
-  $WEBSHOP_PROTOCOL --model <the policy model's HF dir> (webshop_train.jsonl,
-  webshop_eval.jsonl; row layout per protocol in EVAL_SLICES below). Rows
-  carry metadata.goal_id, the CONTENT id of a goal from the frozen goals
-  export (WEBSHOP_GOALS_FILE, rebuilt by scripts/fetch_data.sh webshop
-  --regenerate-goals; not a position in the engine's goal list); the engine
-  resolves it on /reset and
-  the training entry refuses to start unless the engine's goal-set digest
-  equals the dataset's, so a run can never silently score other questions.
+Rows carry metadata.goal_id, a content id from the frozen goals export; the training entry refuses to start unless the
+engine's goal-set digest equals the dataset's.
 
 Usage:
     AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n
-    # the training entry: RECIPE=webshop selects this recipe dir
-    #   RECIPE=webshop scripts/run_local.sh --run-tag <tag> [--topology ...]
+    RECIPE=webshop scripts/run_local.sh --run-tag <tag> [--topology ...]   # the training entry
 """
 
 import os

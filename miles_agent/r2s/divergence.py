@@ -1,31 +1,16 @@
 """Stage A of the R2S pipeline: divergence mining over the pilot dump.
 
-For every dumped training episode, prefill the whole token stream on the STUDENT (the base
-checkpoint the arm started from) and on the TEACHER, take mean(lp_S - lp_T) over each turn's
-deliberation span (>= --min-delib-tokens scored tokens; the paper's divergence score with the
-sampled estimator), and keep the argmax turn as the episode's divergence state. No outcome filter
-(the paper mines wins and losses alike). Cap --max-per-goal states per goal (highest divergence
-first), then the global top --top-n by divergence. The logic is REF's (the campaign branch's
-miles_agent/r2s/divergence.py), the defaults are the campaign's (select.py's constants).
-
-Turn spans come from the dump when a row carries them for the requested family. A row without
-them, or with spans cut at another family's marker, is re-segmented at the student's own call
-marker: the family's fixed template rendered through the --tokenizer-path tokenizer around the
-row's action tool (tool_call_markup.marker_token_id, the OPD hook's derivation), never a literal
-id. --tito-model and --chat-template-kwargs default to the tokenizer dir's MODEL_FAMILIES row
-and stand in for the fields a campaign v1 row lacks (design F8).
+For every dumped episode, prefill the token stream on the student (the arm's base checkpoint) and the teacher,
+score each turn by mean(lp_S - lp_T) over its deliberation span (>= --min-delib-tokens), and keep the argmax turn as
+the episode's state. Wins and losses alike; at most --max-per-goal states per goal, then the global top --top-n.
+A row without turn spans for the requested family is re-segmented at the student's call marker (tool_call_markup).
 
     python -m miles_agent.r2s.divergence --env alfworld --dump-glob '<dir>/dump_*.jsonl' \\
         --student-url http://127.0.0.1:13142 --teacher-url http://127.0.0.1:13141 \\
         --tokenizer-path <student HF dir> --out states.jsonl
 
-The URLs are the servers' base URLs (the launcher's --teacher-url rule): the prefill posts to
-<url>/generate, derived once at the flags (common.generate_url), which refuse a URL carrying a path.
-
-State row: the dump row's fields (common.Episode) plus {state_id "<episode_key>:<turn>",
-episode_key, goal, split, div_turn, div_score, div_rows}. Summary: the counts (episodes_read,
-resegmented, long_ctx, prefill_failed, no_eligible_turn, scored), the states' statistics, the
-knobs, the resolved EnvConfig and DIVERGENCE_DONE.
+The URLs are base URLs (the stage posts to <url>/generate; a URL with a path is refused). The summary ends in
+DIVERGENCE_DONE.
 """
 
 from __future__ import annotations

@@ -1,30 +1,19 @@
 #!/bin/bash
-# scripts/setup.sh — a fresh clone made ready for the tests, the data prep and the dry runs: uv (the one tool it needs
-# on PATH), the two submodules, the miles patches, the test venv, local.env. Idempotent: a second run touches only
-# what is still missing. Training itself runs in the miles image (docs/containers.md) or on a machine with miles
-# installed (docs/local_setup.md); this script installs neither.
+# scripts/setup.sh — a fresh clone made ready for the tests, the data prep and the dry runs. Training itself runs in
+# the miles image (docs/containers.md) or on a machine with miles installed (docs/local_setup.md). Idempotent.
 #
 #   scripts/setup.sh [--dry-run]
-#     1. uv must be on PATH (UV_BIN, default uv) — else FATAL with the install hint
-#     2. git -C <repo> submodule update --init --recursive <the ones of 3rdparty/miles 3rdparty/Gym not yet
-#        initialised, or whose HEAD is neither the gitlink nor a descendant of it (the pin moved under the checkout)>
-#        (an initialised submodule at the gitlink or ahead of it — 3rdparty/miles with its patch commits — is never
-#        touched: a bare `git submodule update` would silently drop those commits; the next step re-applies whatever
-#        patch is missing; the three reads behind the decision — ls-files -s, rev-parse, merge-base — run under
-#        --dry-run too, and a submodule whose gitlink or HEAD cannot be read is left as it is)
-#     3. bash <repo>/scripts/check_patches.sh --apply   (the patches of patches/miles/series onto the miles pin, in
-#        order; an applied one is skipped; patches/miles/README.md)
-#     4. uv venv --allow-existing --python 3.13.14 <repo>/.venv, then
-#        uv pip install -p <repo>/.venv --group <repo>/pyproject.toml:test   (the test venv: `.venv/bin/python -m
-#        pytest -q tests`; the repo itself is not a package — pyproject.toml says package = false — the tests and the
-#        data prep import it from the checkout, so nothing is installed editable)
-#     5. local.env from local.env.example when LOCAL_ENV (default <repo>/local.env) does not exist yet (/dev/null = none)
+#     1. uv must be on PATH (UV_BIN)
+#     2. init the submodules 3rdparty/miles and 3rdparty/Gym that are not initialised, or not at or ahead of their
+#        gitlink (one at or ahead of it, miles with its patch commits, is never touched)
+#     3. scripts/check_patches.sh --apply
+#     4. the test venv: uv venv --python 3.13.14 <repo>/.venv plus the pyproject test group
+#        (then `.venv/bin/python -m pytest -q tests`)
+#     5. local.env from local.env.example when LOCAL_ENV (default <repo>/local.env) does not exist
 #     then the next steps, and `SETUP_OK venv=<dir> local_env=<file>` last.
-#     --dry-run (also DRY_RUN=1): `DRY_RUN submodules:`, `DRY_RUN check_patches:`, `DRY_RUN uv_venv:`, `DRY_RUN
-#     uv_pip:`, `DRY_RUN local_env:` with the argv of each step that would run; exit 0 before any side effect (a
-#     missing uv is a WARN there), without the marker.
-#   Every failure prints `FATAL: <text>` first. Knobs: UV_BIN GIT (default uv, git), LOCAL_ENV, and
-#   scripts/check_patches.sh's MILES_SRC / MILES_PATCHES_DIR; local.env is read when it exists (scripts/lib/common.sh).
+#     --dry-run (also DRY_RUN=1): print the argv of each step that would run; exit 0, no marker.
+#   Failures print `FATAL: <text>`. Knobs: UV_BIN, GIT, LOCAL_ENV, and check_patches.sh's MILES_SRC /
+#   MILES_PATCHES_DIR.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

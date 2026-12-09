@@ -1,26 +1,15 @@
 """Trainer-side reward routing: the env's verify score vs the training reward.
 
-Env-agnostic by contract. The resources server's /verify returns `reward`
-under semantics IT owns — exact match, F1, LLM-as-a-judge, anything — and
-this hook never interprets it. The agent function stashed that score in
-sample.metadata["reward"]; here it fans out into two keys:
+Env-agnostic: the agent function stores the resources server's /verify score in sample.metadata["reward"], and this
+hook never interprets it, only fans it out as
 
     Sample.reward = {"env": score, "train": shape(score, sample)}
 
-run.py pins --reward-key train (what the optimizer sees) and
---eval-reward-key env (what eval/* logs), so eval curves always report the
-environment's own score no matter what shaping is active.
-metadata["raw_reward"] = score additionally routes the env score over the
-*training* distribution to rollout/episode_raw_reward, giving shaped and
-unshaped curves side by side.
+Recipes pass --reward-key train (what the optimizer sees) and --eval-reward-key env (what eval/* logs);
+metadata["raw_reward"] = score logs the unshaped training reward as rollout/episode_raw_reward.
 
-Shaping is a per-recipe plugin, not library code: REWARD_SHAPING_PATH names
-a `f(env_score: float, sample: Sample) -> float` in module.attr form,
-resolved like miles custom hooks (e.g. search_r1 sets "reward.shape" —
-its recipes/search_r1/reward.py). Unset -> train == env score exactly.
-
-Episodes whose /run failed have no metadata["reward"] and score 0.0
-(counted separately in env_metrics.run_transport_failed).
+Shaping is a per-recipe plugin: REWARD_SHAPING_PATH names an ``f(env_score, sample) -> float`` as module.attr (e.g.
+search_r1's "reward.shape"). Unset: train == env. Episodes whose /run failed have no reward and score 0.0.
 """
 
 import os

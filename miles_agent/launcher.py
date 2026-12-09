@@ -2,65 +2,27 @@
 """Shared Miles launcher for every recipe (search_r1 / alfworld / webshop / scienceworld / tmax).
 
 Two layers:
-- The launch platform, shared by EVERY recipe: ``LaunchArgs`` (model, paths,
-  model-family plumbing), the checkpoint conversion (``prepare``), the stale
-  process ``cleanup``, checkpoints with resume and the save trigger
-  (``checkpoint_args``), the session server, router and agent hooks
-  (``session_args``), the engines' parser (``sglang_args``), the actors'
-  environment (``build_extra_env_vars``) and the submission (``launch``).
-  A fix for a miles or image change lands here once, for all recipes.
-- The science config the three env campaigns share (optimizer, clip,
-  KL, topology arms): ``BaseScriptArgs`` and ``build_train_args``. Each env
-  recipe's run.py is a thin module: a ``ScriptArgs(BaseScriptArgs)`` carrying
-  its overrides (data paths, batch shape, context budget), a ``RecipeSpec``
-  (eval slices, dynamic-sampling filters, env plumbing) and the
-  ``cleanup``/``prepare``/``execute``/``main`` entry points that delegate here.
-  tmax keeps TMax's own science (``ScriptArgs(LaunchArgs)``) on the same
-  platform.
+- The launch platform, shared by every recipe: ``LaunchArgs``, checkpoint conversion (``prepare``), stale-process
+  ``cleanup``, checkpoints and resume (``checkpoint_args``), session server / router / agent hooks
+  (``session_args``), the engines' parser (``sglang_args``), the actors' environment (``build_extra_env_vars``) and
+  the submission (``launch``). A fix for a miles or image change lands here once.
+- The science config the env campaigns share: ``BaseScriptArgs`` and ``build_train_args``. Each env recipe's run.py
+  only overrides what differs (a ``ScriptArgs`` and a ``RecipeSpec``); tmax keeps its own science
+  (``ScriptArgs(LaunchArgs)``) on the same platform.
 
-The provenance notes on every non-obvious flag live here once; a recipe spells
-out only what genuinely differs.
-
-Topologies (--topology) - the first three are the env campaigns' arms, the two
-teacher topologies the R2S paper's OPD arms (algo opd):
+Topologies (--topology; the GPU and node figures are the defaults of --num-gpus-per-node / --num-nodes):
 - colocated_1n: 1 node x 4 GPUs, synchronous, engines colocated (train.py).
-  Matches the nemo-rl baseline's synchronous arm.
-- async_3n: 3 nodes = 1 train (4 GPUs) + 2 rollout (8 GPUs), train_async.py.
-  Miles/slime drain semantics: in-flight generation syncs BEFORE each weight
-  push, every trajectory is version-consistent; staleness dose via
-  --update-weights-interval (2 -> age in {1,2}, mean 1.5 - the slime arm that
-  matched sync quality).
-- fully_async_3n: same node split, train_async.py + --fully-async. A
-  persistent worker generates continuously while the trainer drains completed
-  groups; weight updates retract in-flight requests and recompute KV on the
-  new weights (token-level version mixing - the nemo-rl in-flight analog).
-  Staleness bound via --max-weight-staleness.
-- async_4n_teacher: async_3n plus a fourth node that serves the OPD teacher
-  with sglang outside ray (the job starts it and passes its base URL as
-  --teacher-url); the ray-side split is async_3n's. The paper's R2S cohort.
-- async_2n_teacher: one ray node split 2 actor + 2 rollout GPUs
-  (train_async.py, the same update ordering) plus the teacher node; the
-  paper's vanilla and anchor cohort.
-  With an already serving teacher (the job's TEACHER_URL) neither has a
-  teacher node: the job takes one node fewer (-N 3 / -N 1), every node is
-  ray's and the ray-side split is the same; the gate passes --teacher-url
-  either way, so the launcher never tells the two apart.
-The GPU and node counts behind these figures are --num-gpus-per-node and
---num-nodes (the run's ray nodes; 0 = the topology's own count): the strings
-_topology_args builds scale with them, the figures above are their defaults.
+- async_3n: 1 train + 2 rollout nodes, train_async.py; in-flight generation drains before each weight push;
+  staleness set by --update-weights-interval.
+- fully_async_3n: the same split plus --fully-async; weight updates retract in-flight requests (token-level version
+  mixing); staleness bounded by --max-weight-staleness.
+- async_4n_teacher / async_2n_teacher: the R2S OPD arms (async_3n's split, or 2 actor + 2 rollout GPUs on one node)
+  plus a node serving the teacher outside ray. With an already serving teacher (TEACHER_URL) the job takes one node
+  fewer; either way the launcher only sees --teacher-url.
 
-Import contract:
-- run.py imports this as ``miles_agent.launcher`` and therefore puts the repo
-  root on sys.path itself (the training entry runs ``python3 run.py`` from the
-  recipe dir with no PYTHONPATH).
-- ``execute_train`` (this module, the one call into miles' launch API) is
-  resolved at call time through the module attribute:
-  recipes/search_r1/eval_full.py wraps it to rewrite the command.
-
-Command line (``python3 -m miles_agent.launcher``, ``main``): a checkpoint dir's
-family facts for the serving jobs - its tool-call and reasoning parsers, its
-served template (``write_serve_template``) - and the OPD teacher gate's
-tokenizer probe. argparse is imported there only.
+run.py puts the repo root on sys.path itself. ``execute_train`` is resolved through the module attribute at call time
+(recipes/search_r1/eval_full.py wraps it). ``python3 -m miles_agent.launcher`` (``main``) prints a checkpoint's
+family facts (parsers, served template) for the serving jobs and runs the OPD teacher gate's tokenizer probe.
 """
 
 import json

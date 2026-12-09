@@ -1,59 +1,25 @@
-"""OpenSandbox (https://github.com/opensandbox-group/OpenSandbox) as the trials' sandbox backend, for `harbor run`
-and the trial server alike: Harbor's own OpenSandboxEnvironment (harbor[opensandbox]) with what a shared, remote
-OpenSandbox server needs.
+"""OpenSandbox (https://github.com/opensandbox-group/OpenSandbox) as the trials' sandbox backend, for `harbor run` and
+the trial server alike.
 
     HARBOR_ENVIRONMENT_IMPORT_PATH=miles_harbor.opensandbox_env:OpenSandboxEnvironment
+    python -m miles_harbor.opensandbox_env check [--image ubuntu:24.04]       # server, key, a command's round trip
+    python -m miles_harbor.opensandbox_env sweep --run <RUN_TAG> [--dry-run]  # kill a run's sandboxes
 
-- the server and its key come from the environment, never from the kwargs (scripts/harbor_run.sh and
-  harbor_trial_server.sh print the kwargs with the job's config): OPENSANDBOX_ENDPOINT (an https URL; Harbor's
-  OPENSANDBOX_DOMAIN too) and OPENSANDBOX_KEY (Harbor's OPENSANDBOX_API_KEY too); an ``api_key`` kwarg is refused.
-  The endpoint's scheme is every connection's (``protocol`` when it names none: https), the key's included;
-- a server whose certificate no public CA signed: OPENSANDBOX_CA_FILE (PEM; the ``ca_file`` kwarg) is trusted
-  besides the usual CAs (SSL_CERT_FILE, else certifi's), on this backend's connections alone; OPENSANDBOX_PROXY
-  (``proxy``): the HTTP proxy to reach the server through (the SDK's own transport ignores HTTPS_PROXY);
-- the server proxy is on (``use_server_proxy``): a sandbox's own address is the server's cluster's, which a client
-  outside it does not reach (the SDK's health check then hangs until ``ready_timeout_sec``);
-- a command's output as it printed it: execd streams one message a line, its terminator stripped (an empty line as
-  "\\n"), and Harbor joins the messages with nothing; this backend puts the newlines back (joined_lines). Whether
-  the output's last line had one is not known: it always gets one;
-- a command that outlives its ``timeout_sec`` raises ``RuntimeError("Command timed out after <n> seconds")``, as
-  Harbor's docker environment does (vanillux tells the model so, as TMax did): execd kills it, or the stream it
-  answers on stays silent STREAM_GRACE_S past it;
-- each sandbox carries ``miles-harbor-run=<RUN_TAG>`` (run_label) in its metadata and lives SANDBOX_TIMEOUT_S at
-  most (the server's TTL; ``sandbox_timeout_sec``): a run that died leaves its sandboxes for that long, and
-  ``sweep`` kills them at once;
-- httpx's INFO line per request is dropped for the server's requests (QuietServerRequests): a trial makes one per
-  command and each names the server; their warnings and errors stay;
-- the server rate-limits creates: a create it defers answers 429 with a Retry-After, and nothing was created. Every
-  connection retries a POST answered 429 after that wait (retry_policy; the SDK retries only idempotent methods by
-  itself), on top of Harbor's own three create attempts. Each retry of the SDK is counted by cause, and a line
-  ``OPENSANDBOX_RETRY cause=<cause> n=<since its last line> total=<n> backoff_s=<s> <method> <path>`` logs a cause
-  at its first retry and then at most every RETRY_LOG_S seconds (RetryLog). Creates in flight in a process are
-  bounded, each through its readiness wait (OPENSANDBOX_MAX_CREATES, default MAX_CREATES; 0: no bound);
-- a connection that failed before the request left (TCP connect, TLS, the proxy's CONNECT, the wait for a pooled
-  connection) ran nothing, so it is retried: on the SDK's lifecycle calls by its own policy (a proxy's refusal is
-  told as a connect failure first, ProxyConnectFailures: the SDK retries a ProxyError on idempotent methods alone),
-  and on a command by ``exec`` itself (the SDK's command stream bypasses its retry wrapper), waiting
-  EXEC_RETRY_BACKOFF_S between attempts within OPENSANDBOX_EXEC_RETRY_S seconds of the first (default EXEC_RETRY_S;
-  0: no retry), each counted as ``exec_pre_send_<error>`` in the OPENSANDBOX_RETRY lines;
-- a task with both ``environment.docker_image`` and an ``environment/Dockerfile`` that only adds RUN lines to that
-  image (dockerfile_overlay: FROM the task's image, then RUN, WORKDIR and ``USER root`` lines; TMax v1.1's, which makes
-  /workspace, /logs/verifier and an /app linked to /workspace when the image has none) gets them as Docker would
-  have run them on a build: in the created sandbox, as root, each in the WORKDIR then in effect (the image's own
-  before any), and before Harbor's start makes the task's workdir (which would turn ``[ -d /app ]`` true). A RUN
-  that fails kills the sandbox and fails the trial's start, as a failed build would.
+Harbor's own OpenSandboxEnvironment (harbor[opensandbox]) plus what a shared, remote server needs:
+- the server and key come from the environment only (OPENSANDBOX_ENDPOINT, OPENSANDBOX_KEY; an ``api_key`` kwarg is
+  refused), with an optional private CA (OPENSANDBOX_CA_FILE) and HTTP proxy (OPENSANDBOX_PROXY); the server proxy is
+  on, since a sandbox's own address is unreachable from outside the server's cluster;
+- a command's output keeps its line breaks, and a command past ``timeout_sec`` raises
+  ``RuntimeError("Command timed out after <n> seconds")``, as Harbor's docker environment does;
+- each sandbox carries ``miles-harbor-run=<RUN_TAG>`` and lives at most SANDBOX_TIMEOUT_S; ``sweep`` kills a run's;
+- creates answered 429 and connections that failed before the request left are retried (``OPENSANDBOX_RETRY`` log
+  lines); creates in flight are capped by OPENSANDBOX_MAX_CREATES;
+- a task Dockerfile that only adds RUN lines to its image (TMax v1.1's) runs in the new sandbox as root before
+  Harbor's start (dockerfile_overlay); a RUN that fails fails the trial's start.
 
-The trial server's hooks (trial_server.Backend): ``unrunnable_tasks`` stops the server on a task OpenSandbox cannot
-run (one image, prebuilt: no compose, and no Dockerfile but an overlay; a network it keeps from create to delete:
-public or none, the agent's and the verifier's phases the environment's) or on a missing server;
-``refuse_unreachable_agent_network`` warns that ``agent_network=endpoint`` is not enforced (the agent keeps the
-task's network: a sandbox's egress is set as it is created, and no runtime rule opens it again); a harness inside the
-sandbox reaches its endpoint only if it is public.
-
-    python -m miles_harbor.opensandbox_env check [--image ubuntu:24.04]   # the server, the key, a command's round trip
-    python -m miles_harbor.opensandbox_env sweep --run <RUN_TAG> [--dry-run]   # kill a run's sandboxes
-
-Neither command prints the server's address: ``<endpoint>`` stands for it in their errors and log lines.
+Trial-server hooks (trial_server.Backend): ``unrunnable_tasks`` stops the server on a task OpenSandbox cannot run or
+on a missing server; ``refuse_unreachable_agent_network`` warns that ``agent_network=endpoint`` is not enforced (a
+sandbox's egress is fixed at create). Neither command prints the server's address.
 """
 
 import argparse

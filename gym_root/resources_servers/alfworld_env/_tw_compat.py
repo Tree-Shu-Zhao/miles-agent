@@ -1,26 +1,12 @@
-"""TextWorld hardening for py3.13 + one multi-session server process.
+"""TextWorld hardening for py3.13 and one multi-session server process.
 
-Validated against alfworld 0.4.2 / textworld 1.7.0 / tatsu 5.8.3 (spike
-probes, 2026-08-31); every patch here reproduces a concrete crash when
-removed:
-
-1. PEP 667: ``EvalSymbol.derive`` writes grammar variables into ``locals()``
-   and expects a bare ``eval()`` to see them; on py3.13 ``locals()`` is an
-   independent snapshot, so every PDDL feedback derivation dies with
-   ``NameError``.
-2. textworld holds four tatsu parser singletons (module globals / class
-   attrs). tatsu parsers keep mutable rule/AST stacks across ``parse()``;
-   concurrent reset/step across sessions corrupts them nondeterministically
-   (``IndexError: pop from empty list``, spurious ``FailedToken``).
-3. ``fast_downward.translate`` (pure-python PDDL->SAS, runs during env load
-   and reset) is a CLI port full of module globals — concurrent loads crash
-   with ``KeyError`` deep in operator translation. The C side is safe: each
-   env loads its own copy of libdownward.so. Loads/resets therefore serialize
-   on TW_LOAD_LOCK; the cost is near-zero because translate is GIL-bound
-   pure python anyway.
-4. tatsu's PEG recursion overflows default worker-thread stacks (512 KB on
-   macOS); the server sets ``threading.stack_size`` before spawning its
-   executor threads.
+Validated against alfworld 0.4.2 / textworld 1.7.0 / tatsu 5.8.3; each patch fixes a crash seen without it:
+1. PEP 667: ``EvalSymbol.derive`` relies on a bare ``eval()`` seeing its writes to ``locals()``, which py3.13 breaks
+   (``NameError``).
+2. textworld's four shared tatsu parsers keep mutable state across ``parse()``; concurrent sessions corrupt them.
+3. ``fast_downward.translate`` (run on env load and reset) is full of module globals, so loads and resets serialize
+   on TW_LOAD_LOCK (cheap: it is GIL-bound pure python anyway).
+4. tatsu's recursion overflows default worker-thread stacks; the server sets ``threading.stack_size`` first.
 """
 
 import threading

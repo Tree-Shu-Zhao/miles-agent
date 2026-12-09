@@ -1,23 +1,15 @@
 """TMax's DPPO with the binary total-variation trust region, as miles' TIS/RS hook.
 
-TMax (arXiv 2606.23321; open-instruct grpo_utils.py @6d3d606c, DPPO arXiv 2602.04879) takes the rollout engine's
-log-probs as the old policy (mu) and drops PPO's clip: a token's loss is -A * r, r = pi / mu. A token is masked out
-where the sampled token's probability moved more than DELTA between mu and pi and the update would push it further:
-(A > 0 and r > 1) or (A < 0 and r < 1). A masked token stays in the denominator (the token count), as miles keeps it:
-the hook's masks change the numerator alone (losses.py, rollout_mask_sums).
-
-The ratio is capped at RATIO_CAP as TMax caps it (--dppo_ratio_cap 10.0, compute_dppo_policy_loss): TMax's loss is the
-detached REINFORCE form -A * min(r, cap).detach() * log pi, whose gradient is -A * r * grad(log pi) below the cap (the
-same as -A * r) and -A * cap * grad(log pi) above it. Here a token with r > cap gets pg_loss * cap / r (r detached):
-the same gradient.
+As in TMax (arXiv 2606.23321; DPPO arXiv 2602.04879): the engine's log-probs are the old policy mu, PPO's clip is off,
+and a token's loss is -A * r with r = pi / mu. A token is masked where its probability moved more than DELTA and the
+update would push it further ((A > 0 and r > 1) or (A < 0 and r < 1)); masked tokens still count in the denominator.
+The ratio's gradient is capped at RATIO_CAP like TMax's --dppo_ratio_cap 10 (r > cap: pg_loss * cap / r). Log-probs
+are clamped to [-30, 0] as TMax does. The hook sees pg_loss, not A: with the clip off, A's sign is -pg_loss's.
 
     --use-rollout-logprobs --eps-clip 1e6 --eps-clip-high 1e6 \\
     --get-mismatch-metrics --custom-tis-function-path miles_agent.dppo.dppo_binary_tv
 
-and neither --use-tis nor --eps-clip-c. The hook gets the per-token pg_loss, not the advantages: with the clip off
-pg_loss = -A * r and r > 0, so A's sign is -pg_loss's (0 where A is, which has no gradient to mask). The probabilities
-are of the trainer's (detached) and the engine's log-probs of the sampled token, each clamped to [-30, 0] in log space
-as TMax clamps them.
+and neither --use-tis nor --eps-clip-c.
 """
 
 from typing import Any

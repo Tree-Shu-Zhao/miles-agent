@@ -1,72 +1,41 @@
 #!/bin/bash
-# scripts/lib/common.sh — the shared base of every public script (sourced, never run): the repo root, local.env,
-# the tool variables, the model / data / result roots, the per-run dirs, the GPU count, the dry-run helpers, the
-# EXIT-trap cleanup accumulator, the preemption trap, the HTTP boot gate, the fixed-port pre-check and the node IP.
-# No scheduler call and no site path: every default hangs under the repo ($REPO/{models,data,results}), and every
-# knob is read from the environment first, then from local.env, then defaulted. A job wrapper that drives the
-# entries exports MODELS_DIR DATA_DIR RESULTS_DIR RUNS_DIR GPUS_PER_NODE JOB_ID SYNC_DIR PREEMPT_SENTINEL
-# CONTRACT_VERSION (and the new names win over those aliases); a plain machine exports none of them.
+# scripts/lib/common.sh — the shared base of every public script (sourced, never run): the repo root, local.env, the
+# tool variables, the model / data / result roots, per-run dirs, the GPU count, dry-run helpers, the EXIT-trap cleanup,
+# the preemption trap, the HTTP boot gate, the port pre-check and the node IP. No scheduler call and no site path:
+# every knob comes from the environment, then local.env, then a default under the repo. A job wrapper may export
+# MODELS_DIR DATA_DIR RESULTS_DIR RUNS_DIR GPUS_PER_NODE JOB_ID SYNC_DIR PREEMPT_SENTINEL CONTRACT_VERSION.
 #
 # Usage, from a script under scripts/:   . "$REPO/scripts/lib/common.sh"
-#   (the lib derives REPO from its own location; sourcing it runs load_local_env and sets the defaults below,
-#   and arms `trap cleanup EXIT` — a script that installs its own EXIT trap replaces it and calls cleanup itself)
+#   (sets the defaults below and arms `trap cleanup EXIT`; a script with its own EXIT trap must call cleanup itself)
 #
-# Variables set here (each only when unset)
-#   REPO LIB                          the checkout and this dir
-#   PYTHON RAY_BIN GYM_BIN UV_BIN CURL NVIDIA_SMI SSH        tool overrides, default = the bare name on PATH; exported
-#                                     on purpose: children such as the legacy scripts/start_gym.sh, the drivers and
-#                                     the helpers a script runs inherit the same tools
-#   MILES_AGENT_MODELS MILES_AGENT_DATA MILES_AGENT_RESULTS   the roots (then MODELS_DIR / DATA_DIR / RESULTS_DIR,
-#                                     then $REPO/{models,data,results}); RUNS_DIR ($MILES_AGENT_RESULTS/runs)
-#   MILES_TORCH_DIST_DIR              $MILES_AGENT_MODELS/torch_dist_v5
-#   MILES_ROOT                        the miles checkout: /root/miles when that dir exists (the image), else the
-#                                     submodule $REPO/3rdparty/miles
-#   JOB_ID                            the wrapper's job id, else this shell's pid (log suffixes)
-#   NEMO_GYM_PORT                     8200, the agent server port of the gym a run starts itself
-#   PROJECT_PORTS                     the fixed ports a run pre-checks ("6100 6200 6379 7100-7131 7200 8100 8200
-#                                     8265 13141-13143"); WEBSHOP_SERVER_PORT stays env_servers/webshop/defaults.sh's
-#   LOCAL_ENV                         the knob file, default $REPO/local.env (LOCAL_ENV=/dev/null reads none)
+# Variables (each only when unset)
+#   REPO LIB                              the checkout and this dir
+#   PYTHON RAY_BIN GYM_BIN UV_BIN CURL NVIDIA_SMI SSH   tool overrides (default: the bare name), exported
+#   MILES_AGENT_MODELS _DATA _RESULTS     the roots (else MODELS_DIR / DATA_DIR / RESULTS_DIR, else $REPO/...);
+#                                         RUNS_DIR ($MILES_AGENT_RESULTS/runs); MILES_TORCH_DIST_DIR
+#   MILES_ROOT                            /root/miles when it exists (the image), else $REPO/3rdparty/miles
+#   JOB_ID                                the wrapper's job id, else this shell's pid
+#   NEMO_GYM_PORT, PROJECT_PORTS          8200 (the gym's agent server); the fixed ports a run pre-checks
+#   LOCAL_ENV                             the knob file, default $REPO/local.env (/dev/null reads none)
 # Functions
-#   load_local_env [file]             KEY=value lines (^[A-Z_][A-Z0-9_]*=), comments and blanks skipped, the
-#                                     value = what stands between its quotes or up to a trailing ` # note`,
-#                                     `$REPO` / `${REPO}` / `$HOME` / `${HOME}` expanded at a word boundary only
-#                                     (`$REPOSITORY`, `$HOMEBREW_PREFIX` stay as written); a variable already set
-#                                     in the environment (even empty) wins; of two lines with one key the LAST
-#                                     wins (source semantics); exported; never sourced, never eval'd
-#   run_dirs <tag>                    RUN_DATA_DIR (MILES_DATA_DIR, else $MILES_AGENT_DATA/runs/<tag>), SYNC_DIR
-#                                     ($MILES_AGENT_RESULTS/<tag>/sync), PREEMPT_SENTINEL ($MILES_AGENT_RESULTS/
-#                                     <tag>/stop; its .done sits beside it); exported, nothing is created
-#   measure_gpus                      prints GPUS_PER_NODE when set, else the count of CUDA_VISIBLE_DEVICES
-#                                     entries when set and non-empty, else `nvidia-smi -L | grep -c '^GPU'`; 0 is
-#                                     printed, never a FATAL (the caller decides)
-#   contract_check                    CONTRACT_VERSION unset = local mode (silent); a major other than 1 -> FATAL
-#                                     (and NEMO_GYM_URL set -> FATAL: renamed AGENT_SERVER_URL)
-#   scienceworld_java_home            prints the JDK the ScienceWorld worker JVMs run on, the ONE order every caller
-#                                     (scripts/lib/gym_ladder.sh, scripts/fetch_data.sh, scripts/build_gym_venvs.sh)
-#                                     shares: SCIENCEWORLD_JAVA_HOME, SCIW_JAVA_HOME, JAVA_HOME, then $TOOLS_DIR/jdk-17
-#                                     when TOOLS_DIR is set and that dir exists, else "" = the java on PATH
-#   fatal <text>                      prints `FATAL: <text>` and exits 1
-#   dry_run_print <label> <argv...>   prints `DRY_RUN <label>: <shell-quoted argv>`
-#   is_dry_run                        true for DRY_RUN=1 (the argv-only depth: no side effect at all)
-#   dry_run_depth                     prints argv (DRY_RUN=1), driver (DRY_RUN=driver: services up, no driver)
-#   add_cleanup <fragment>            registers a fragment with the EXIT trap; cleanup runs them newest first
-#                                     under set +e, so one failing fragment skips nothing and flips no exit code
-#   preempt_term / arm_preempt_trap   TERM / USR1 raise $PREEMPT_SENTINEL instead of killing the run (the driver
-#                                     finishes the step, saves and stops); armed only by the entry that wants it
+#   load_local_env [file]     export its KEY=value lines (never sourced or eval'd; $REPO / $HOME expanded; the
+#                             environment wins; of two lines with one key the last wins)
+#   run_dirs <tag>            export RUN_DATA_DIR, SYNC_DIR, PREEMPT_SENTINEL for a run (creates nothing)
+#   measure_gpus              print GPUS_PER_NODE, else the CUDA_VISIBLE_DEVICES count, else `nvidia-smi -L`'s
+#   contract_check            FATAL on a CONTRACT_VERSION major other than 1, or on a set NEMO_GYM_URL
+#   scienceworld_java_home    print the ScienceWorld JDK: SCIENCEWORLD_JAVA_HOME, SCIW_JAVA_HOME, JAVA_HOME,
+#                             $TOOLS_DIR/jdk-17, else "" (the java on PATH)
+#   fatal <text>              print `FATAL: <text>`, exit 1
+#   dry_run_print / is_dry_run / dry_run_depth   `DRY_RUN <label>: <argv>`; DRY_RUN=1 (argv only) or
+#                             DRY_RUN=driver (services up, no driver)
+#   add_cleanup <fragment>    register with the EXIT trap (run newest first, under set +e)
+#   preempt_term / arm_preempt_trap   TERM / USR1 raise $PREEMPT_SENTINEL instead of killing the run
 #   wait_http_ready <url> <pid> <logfile> <tries> <sleep_s> [<predicate>]
-#                                     boot gate for a background server: polls every <sleep_s>, up to <tries>
-#                                     times, succeeds once <predicate> (a function name) returns 0 AND `curl -sf
-#                                     <url>` gets a 2xx; bails out with the log's tail as soon as <pid> is gone
-#   port_precheck <ports...> [-- <urls...>]
-#                                     a-b ranges expanded; the port of every URL after `--` is skipped (those
-#                                     holders are ours: RETRIEVER_URL AGENT_SERVER_URL WEBSHOP_ENGINE_BASE_URL
-#                                     TEACHER_URL); one `ss -tln`; a holder -> FATAL naming it (never a kill);
-#                                     no ss on PATH -> a WARN, return 0
-#   port_warn_check <ports...>        the session ports (7100-7131) right before the driver: `ss -tan` per port,
-#                                     a holder -> `WARN: session port <p> occupied before launch:` + the evidence
-#                                     (`ss -tanp`); always returns 0; silent without ss
-#   node_ip                           prints the node's IPv4: getent hosts, then hostname -I, then NODE_IP; when
-#                                     all are empty a FATAL goes to stderr (stdout is the answer) and it returns 1
+#                             boot gate for a background server; fails with the log's tail once <pid> is gone
+#   port_precheck <ports...> [-- <urls...>]   FATAL naming a fixed port's holder (never a kill); the URLs' ports
+#                             are skipped
+#   port_warn_check <ports...>  a WARN per occupied session port; always returns 0
+#   node_ip                   print the node's IPv4 (getent hosts, hostname -I, then NODE_IP)
 
 fatal() { echo "FATAL: $*"; exit 1; }
 

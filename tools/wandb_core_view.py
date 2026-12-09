@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
 """Build the pinned "agentic-rl-core" wandb saved view of a recipe's project.
 
-One view per recipe (search_r1, alfworld, webshop, scienceworld, tmax),
-same four pinned sections as docs/agentic_rl_metrics.md (Tier 0-3): only
-the keys that recipe's runs actually log, so no empty panels. Tier 0 is
-recipe-specific (its success metrics and eval slices); Tier 1-3 are shared, with
-the async-only panels (staleness, TIS, DAPO drops, PPO critic) kept for
-search_r1 alone. tmax lays out all four itself (tmax_sections) and filters/groups
-its runset. The env recipes with an OPD
-preset (recipes/<env>/opd.py, the R2S student arm; docs/r2s.md) add a fifth
-section for those arms, one metric a panel (opd_section).
+One view per recipe with the four sections of docs/agentic_rl_metrics.md (Tier 0-3), holding only the keys that
+recipe's runs log (tmax lays out its own: tmax_sections); recipes with an OPD preset add an OPD section (opd_section).
 
     python tools/wandb_core_view.py --recipe webshop            # create a new view
     python tools/wandb_core_view.py --recipe webshop --update   # rewrite the view recorded in tools/wandb_views.local.json
     python tools/wandb_core_view.py --recipe alfworld webshop --dry-run   # list panels and keys
 
-wandb_workspaces.Workspace.save() creates a NEW saved view every time it is
-called on a fresh object (the display name is not a key); pass --update to
-load the recorded view by URL and rewrite it in place instead.
-
+Workspace.save() creates a new saved view on every call; --update rewrites the recorded view in place instead.
 Requires: pip install wandb wandb-workspaces; WANDB_API_KEY and WANDB_ENTITY (or --entity) in the env.
 """
 
@@ -286,7 +276,7 @@ def tmax_sections() -> list:
         rollout("Exit: submitted", "rollout/env/exit_submitted"),
         rollout("Exit: turn limit", "rollout/env/exit_limit"),
         rollout("Exit: context overflow", "rollout/env/exit_context"),
-        rollout("Exit: no tool call", "rollout/env/exit_no_tool_call"),
+        rollout("Exit: command timeout", "rollout/env/exit_command_timeout"),
         rollout("Exit: timeout", "rollout/env/exit_timeout"),
         rollout("Turns per trial", "rollout/env/agent_steps"),
         rollout("Output tokens per turn (thinking + action)", "rollout/env/agent_output_tokens_per_step"),

@@ -1,22 +1,11 @@
 # pyright: reportMissingImports=false
-"""alfworld OPD preset: the R2S paper's student arm (agentic on-policy distillation) on the
-alfworld recipe.
+"""alfworld OPD preset: the R2S paper's student arm (agentic on-policy distillation).
 
-Layered on run.py, whose environment, data paths, eval slices (alfworld_seen / alfworld_unseen),
-group filters and /run timeout it keeps; ``OpdArgs`` pins only the paper's protocol (docs/r2s.md):
---algo opd under the teacher topology, 150 steps of 16 episodes (one rollout per prompt), rollout
-and eval at temperature 0.4, 512 tokens a turn in training / 4096 in eval, context and packing
-budget 32768, Adam lr 1e-6 constant with no warmup and weight decay 0.1 (betas 0.9/0.98, clip 1.0
-as every recipe), weights pushed every step, eval and save every 25 steps, seed 42, thinking off
-for every model family, the teacher KL at beta 1 as the whole objective (miles_agent/launcher.py
-``_algo_args``; the train reward is zeroed on the actors, eval keeps the env score). The teacher
-is the job's business: a ``*_teacher`` topology serves it with sglang on the allocation's last
-node, outside ray, and passes its base URL as --teacher-url.
-
-The OPD arms' prompt is PROMPT=r2s_oneshot (prompts/alfworld/r2s_oneshot.py: the paper's one-shot
-rows, byte-equal to the campaign's); the job defaults to the recipe's plain prompt otherwise.
-The paper's vanilla and anchor cohort (seed 43, --topology async_2n_teacher) is documented in
-docs/r2s.md, not defaulted here.
+Layered on run.py (environment, data, eval slices, filters); ``OpdArgs`` pins only the paper's protocol
+(docs/r2s.md): --algo opd under a ``*_teacher`` topology, 150 steps of 16 episodes, temperature 0.4, 512 tokens a turn
+(4096 in eval), lr 1e-6 constant with weight decay 0.1, thinking off, and the teacher KL at beta 1 as the whole
+objective (the train reward is zeroed; eval keeps the env score). The job serves the teacher (sglang on the last node)
+and passes it as --teacher-url. The OPD arms use PROMPT=r2s_oneshot.
 
 Usage (RUN_SCRIPT=opd.py selects this script on the training entry):
     RUN_SCRIPT=opd.py PROMPT=r2s_oneshot ... scripts/run_local.sh --recipe alfworld --run-tag <tag> --topology async_4n_teacher --num-nodes 4

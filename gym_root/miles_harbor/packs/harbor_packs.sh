@@ -1,24 +1,15 @@
 #!/usr/bin/env bash
-# Builds one harness pack of miles_harbor.harnesses (gym_root/miles_harbor/miles_harbor/harnesses.py)
-# at $HARBOR_PACK_ROOT/<name> (default $HOME/.cache/miles-harness): the tree for glibc images, then VERSION,
-# written last (a pack without it is no pack). Runs as uid 0 in a glibc build container with that dir
-# mounted read-write, at the path every sandbox mounts the packs at read-only, so the absolute paths
-# baked in (shebangs, pyvenv.cfg, the python links) are the sandboxes'. HARBOR_PACK_ROOT is the one
-# contract on both sides: the runtime (harnesses.py) reads the packs from the same variable, and a
-# wrapper job that mounts the pack's dir elsewhere than the default puts HARBOR_PACK_ROOT=<its mount
-# point> into this script's environment (a wrapper mounting at the default exports nothing).
-# This script lives in gym_root/miles_harbor/packs/ with the files it installs (miles_mini_ext.py) and
-# reads them from its own directory, wherever the two are copied to together.
+# Builds one harness pack of miles_harbor.harnesses (gym_root/miles_harbor/miles_harbor/harnesses.py) at
+# $HARBOR_PACK_ROOT/<name> (default $HOME/.cache/miles-harness): the glibc tree, then VERSION, written last.
 #   harbor_packs.sh <name> <version>
-# mini-swe-agent: what Harbor's install() puts in a trial's image (uv's CPython 3.12, `uv tool
-# install mini-swe-agent==<version> --with litellm --with orjson --with fastapi`), resolved once
-# for every image instead of in each: wheels only, for manylinux_2_28, so the tree runs on
-# glibc >= 2.28 (its GLIBC_MIN, which install() checks; at manylinux_2_17 the resolution falls
-# back to older litellm, numpy, tiktoken, whose newest wheels are 2_28 only). FREEZE.txt records
-# what was resolved. No musl tree yet: no image we run is musl (install() fails on one).
-# A local version, <version>+miles<N>, is the harness's <version> and miles' own extensions to it, taken from this
-# script's directory (N counts their revisions): for mini-swe-agent, miles_mini_ext.py (InterpreterLocalEnvironment,
-# which configs/mini_swebench.yaml names) as a top-level module of the tool's python, its sha256 in EXTENSIONS.txt.
+# Runs as uid 0 in a glibc build container with that dir mounted read-write at the path the sandboxes mount it at
+# read-only, so the absolute paths baked in (shebangs, pyvenv.cfg) are the sandboxes'. HARBOR_PACK_ROOT is the one
+# contract on both sides: harnesses.py reads the packs from it, and a wrapper that mounts the packs elsewhere sets it
+# here. The files it installs (miles_mini_ext.py) are read from this script's own directory.
+# mini-swe-agent: what Harbor's install() puts in an image (uv's CPython 3.12, `uv tool install mini-swe-agent`),
+# resolved once as manylinux_2_28 wheels (glibc >= 2.28); FREEZE.txt records the resolution. No musl tree yet.
+# A local version <version>+miles<N> adds miles_mini_ext.py (configs/mini_swebench.yaml's InterpreterLocalEnvironment)
+# as a top-level module of the tool's python, its sha256 in EXTENSIONS.txt.
 set -euo pipefail
 NAME=${1:?harbor_packs.sh <name> <version>}
 VERSION=${2:?harbor_packs.sh <name> <version>}

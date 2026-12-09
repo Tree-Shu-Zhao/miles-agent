@@ -1,21 +1,11 @@
 """alfworld reward shaping: format + step-budget terms on top of the env score.
 
-Plugged into miles_agent/reward_routing.py via REWARD_SHAPING_PATH=reward.shape
-(set by run.py). This file owns every alfworld-specific assumption (the
-env_metrics counters the alfworld_env server reports per episode:
-step_count, action_format_errors); the library stays env-agnostic. Both terms
-read those structured counters, never the response text: the tool-call markup
-belongs to the model (its chat template and the engine's parser), and the
-merged response also carries the env's observations — a markup regex over it
-counted the env's own retry hint as a well-formed call.
+Plugged in via REWARD_SHAPING_PATH=reward.shape (set by run.py). Both terms read the env_metrics counters the
+alfworld_env server reports (step_count, action_format_errors), never the response text, which also carries the env's
+observations. Both coefficients default 0, so shape is the identity:
 
-Coefficients (both default 0 -> shape is the identity and runs are
-byte-identical to the unshaped campaign arms):
-
-    ALFWORLD_FORMAT_COEF   + coef x the share of env steps whose reply carried
-                           a usable act tool call (format adherence)
+    ALFWORLD_FORMAT_COEF   + coef x the share of env steps whose reply carried a usable act tool call
     ALFWORLD_STEP_PENALTY  - coef per env step taken in the episode
-                           (efficiency budget)
 """
 
 import os

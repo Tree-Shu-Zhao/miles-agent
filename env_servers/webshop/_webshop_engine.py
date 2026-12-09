@@ -1,46 +1,14 @@
-"""Vendored-WebShop glue shared by both engine modes (server.py shared-engine
-and _engine_worker.py pool). All heavy imports (web_agent_site -> torch/
-pyserini/spacy/flask) are confined to build_engine() so this module imports
-with stdlib only.
+"""Vendored-WebShop glue shared by both engine modes (server.py's shared engine and _engine_worker.py's pool).
 
-Engine semantics (shared SimServer, fixed-seed goals, per-episode session keys):
-
-- ONE shared ``SimServer`` (catalog + Lucene index + spaCy reward model) built
-  once per engine; every episode gets a lightweight
-  ``WebAgentTextEnv(server=<shared>)`` rather than a per-episode DB+JVM.
-- goal_idx is the SimServer goal index under the goal-shuffle seed (default
-  ``GOAL_SHUFFLE_SEED`` = 233, the ORIGINAL WebShop / TCOD constant), so a goal
-  index means the same goal everywhere and, on the canonical data (full
-  catalog + human goals), the same goal as in the WebShop paper and TCOD's
-  train/test files. Seeded BEFORE SimServer: product prices and goal price
-  constraints consume the module RNG before SimServer's own seed runs.
-- Content identity: a list position is only stable while catalog, goal code
-  and seed all stay fixed, so the frozen recipe datasets address goals by
-  ``goal_id`` (``agent_utils.webshop_goals``: sha1 of the scoring-relevant
-  fields). Each backend builds a ``GoalTable`` over its engine's goal list at
-  boot: it resolves ``goal_id -> index`` for /reset, refuses ids the engine
-  does not know (``UnknownGoal`` -> HTTP 400, never retried: the dataset and
-  the engine disagree on catalog / goal code) and exposes the order-free
-  ``goals_digest`` on /health so the training entry can refuse an engine whose
-  goal SET differs from the dataset's. ``GET /goals`` (``GoalTable.export``)
-  is what ``export_goals.py`` freezes the dataset from.
-- observation_mode is the vendored env's rendering: ``text_rich`` (TCOD /
-  original WebShop baselines: one visible text per line, ``[button] X
-  [button_]`` markup) or ``text`` (verl-agent: ``[SEP]``-joined). The adapter
-  must be configured with the same mode (it parses the page); /health
-  reports it under ``protocol`` so the training entry can gate on parity.
-- Session-key isolation: ``reset(session=goal_idx)`` uses ``str(goal_idx)`` as
-  the engine session key, which would collide across concurrent episodes on
-  the same goal (GRPO groups!). Each episode gets ``session_prefix='<sid>:'``.
-- The vendored env auto-resets onto a random goal on done; the returned obs
-  precedes it, and we drop this episode's engine sessions on close so
-  ``SimServer.user_sessions`` cannot grow without bound.
-- Reserved search markers: upstream ``get_top_n_product_from_keywords`` treats
-  a query whose FIRST token is ``<r>``/``<a>``/``<c>``/``<q>`` as an internal
-  random/attribute/category/query lookup and crashes (KeyError/IndexError) on
-  anything a policy would emit. ``step_env`` neutralizes such a search into the
-  upstream no-op action (page unchanged, reward 0) instead of letting it 500.
-  The adapter mirrors ``RESERVED_SEARCH_TOKENS`` to count it as invalid.
+Heavy imports (torch, pyserini, spacy, flask) happen only inside build_engine(), so this module imports with stdlib.
+- One shared ``SimServer`` per engine; each episode gets a lightweight ``WebAgentTextEnv(server=<shared>)``.
+- Goals are shuffled with ``GOAL_SHUFFLE_SEED`` (233, WebShop's / TCOD's), seeded before SimServer is built, so a
+  goal index means the paper's goal on the canonical data. Datasets address goals by content id (``goal_id``); a
+  ``GoalTable`` resolves ids for /reset (unknown -> ``UnknownGoal``, HTTP 400) and serves ``goals_digest`` and /goals.
+- observation_mode (``text_rich`` or ``text``) must match the adapter's; /health reports it under ``protocol``.
+- Engine session keys get a per-episode ``'<sid>:'`` prefix (GRPO groups share a goal); sessions are dropped on close.
+- A search whose first token is ``<r>``/``<a>``/``<c>``/``<q>`` crashes upstream, so ``step_env`` turns it into a
+  no-op (the adapter counts it invalid via ``RESERVED_SEARCH_TOKENS``).
 """
 
 import logging

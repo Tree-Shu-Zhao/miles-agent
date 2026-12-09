@@ -1,33 +1,17 @@
 """Stage J of the R2S pipeline: the WebShop judge, one MATCH / MISMATCH verdict per purchase.
 
-WebShop's vote key is the purchased ASIN, and agreeing takeovers often agree on the wrong item or the wrong
-options, so the paper's WebShop check is an LLM judge (appendix: Qwen3.5-9B with reasoning mode on, for both
-teachers, D15). For every eligible takeover of the fold (select.eligible: replayed, done, an ASIN, at least one
-step, format faults admitted under allow_invalid) the judge gets the shopping instruction and the product page
-exactly as it looked when the agent clicked Buy Now (selected options carry [clicked button]) plus up to two
-description/features pages the takeover opened, and answers with one word; ``match_ok`` admits the takeover to
-the vote (select.select_tau with check judge, F9). The prompt, the page parsers (WebShop observation text, the
-environment's output) and the verdict parser are REF's byte for byte (the campaign branch's
-miles_agent/r2s/judge.py:72-94, 190-249, 567-645). The request is one chat completion at temperature 0 with
-``chat_template_kwargs {"enable_thinking": true}``: the served fixed template defaults thinking off and lets an
-explicit request value win (D6). The verdict is the last verdict word of the reasoning and the content joined,
-in that order: the campaign's teacher server ran without a reasoning parser, so its ``message.content`` carried
-the <think> reasoning and REF's regex read the whole reply, and under the 2048-token budget 4,768 of the
-campaign's 6,232 WebShop verdicts were the last verdict word of a reasoning cut at max_tokens. This
-server's --reasoning-parser moves the reasoning to ``message.reasoning_content``, so the two fields are joined
-before the regex (a content-only read left 59 of the smoke's 86 verdicts unparsed). REF's Search graders, the
-comparative ``pick``, the ALFWorld/ScienceWorld trace judge and ``--report`` are not ported.
+WebShop's vote key is the purchased ASIN, and agreeing takeovers often agree on the wrong item, so the paper's
+WebShop check is an LLM judge. For each eligible takeover the judge sees the instruction and the product page as it
+was at Buy Now (plus up to two description/features pages) and answers with one word; ``match_ok`` admits the
+takeover to the vote (select.select_tau, check judge). The prompt and the page and verdict parsers are the campaign
+branch's byte for byte. The request runs at temperature 0 with thinking on; the verdict is the last verdict word of
+``reasoning_content`` and ``content`` joined, since the server's reasoning parser splits the reply in two.
 
     python -m miles_agent.r2s.judge --env webshop --fold fold.jsonl --judge-url http://127.0.0.1:13143 \\
         --judge-model judge --out judge.jsonl
 
-Row (REF judge.py:636-645): {state_id, sample, match_ok, match_text (the reply's last 200 chars), n_unparsed,
-asin, selected}; a takeover without a Buy Now step gets match_ok false and match_text "no buy step". Rows are
-appended per verdict in completion order, as stages B and D append theirs (a restart skips the (state_id,
-sample) pairs present unless --force; --limit applies before the skip). Summary over the file's rows: {mode
-"match", takeovers_judged, match_ok, unparsed_calls, thinking, judge_model, max_tokens (the budget sent:
-VERDICT_TOKENS under --no-thinking), fold_takeovers, config} and JUDGE_DONE; --stop-file is honoured between
-verdicts and leaves the rows written so far.
+Rows are appended per verdict (a restart skips the (state_id, sample) pairs present unless --force); the summary
+ends in JUDGE_DONE.
 """
 
 from __future__ import annotations

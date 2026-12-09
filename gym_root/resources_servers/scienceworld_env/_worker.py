@@ -1,42 +1,15 @@
-"""Process backend for ScienceWorld: one persistent JVM per worker process,
-one episode per worker at a time (the earlier environment code's env_servers/scienceworld
-pattern, rebuilt on ``agent_utils.procslots`` like alfworld_env/_worker.py).
+"""Process backend for ScienceWorld: one persistent JVM per worker process, one episode per worker at a time.
 
-Why processes: ScienceWorld is a Scala simulator behind a py4j gateway; each
-``ScienceWorldEnv`` owns one JVM child (~350 MB RSS, 2-4 s to start) and one
-simulation, so a JVM can host exactly one episode. Paying the JVM start per
-episode would dominate short episodes; instead every worker keeps ITS env warm
-across episodes and ``env.load(task, variation)`` fully resets the simulation
-(TCOD's constructor ``ScienceWorldEnv("", jar, envStepLimit=100)`` +
-``load(task, var, "easy", generateGoldPath=False)``).
-
-Two halves, one module, both thin wrappers over ``agent_utils.procslots``:
-
-- Child side: ``env_worker_main`` (spawn target) — ``procslots.serve_loop``
-  with load/step/release handlers around the one resident env. The factory
-  (``"module:function"``, resolved INSIDE the child so tests can substitute a
-  fake without crossing the spawn boundary) builds the env lazily on the first
-  load, so a child boots without a JVM and a broken JDK surfaces on the first
-  /reset as a 500, not as a pool boot failure. A py4j/JVM failure discards the
-  env so the next load builds a fresh gateway.
-
-- Parent side: ``WorkerPool`` / ``RemoteEpisode``, an ASYNC facade over
-  ``ProcSlots`` plus the one thing alfworld's pool does not need: SLOT
-  ADMISSION. A slot hosts one episode, so /reset must wait for a free slot
-  (``acquire``: asyncio.Condition, ``slot_wait_timeout_s``); loaded slots go
-  back to the free list on ``release`` (terminal step, /close, sweeper, failed
-  step). The trainer's concurrency (rollout batch x samples, eval waves) must
-  stay under ``env_workers`` or waves serialize on the wait — the wait is
-  bounded and surfaces as a 503, never a silent stall.
-
-Failure model (see procslots): an op exceeding ``call_timeout_s``, or a dead
-pipe, SIGKILLs and respawns the worker; its episode is gone and the session's
-next op raises ``EnvWorkerDied`` (500 -> ``run_transport_failed`` -> the
-recipe's dynamic-sampling filter drops the group). The stale generation makes
-the owning session's ``release`` a no-op on the wire (the slot still returns
-to the free list). A slot whose replacement fails to boot is parked by
-procslots and retried by its revive thread; ``acquire`` prefers live slots and
-a load that lands on a parked one fails fast (app.py retries once).
+Built on ``agent_utils.procslots`` like alfworld_env/_worker.py. Each ``ScienceWorldEnv`` owns one JVM (~350 MB, 2-4 s
+to start) and one simulation, so each worker keeps its env warm and ``env.load(task, variation)`` resets it.
+- Child: ``env_worker_main`` serves load/step/release around the one env. The factory (``"module:function"``, resolved
+  in the child so tests can swap in a fake) builds the env on the first load, so a broken JDK shows as a /reset 500;
+  a py4j/JVM failure discards the env.
+- Parent: ``WorkerPool`` / ``RemoteEpisode``, an async facade over ``ProcSlots`` plus slot admission: /reset waits for
+  a free slot (``acquire``, up to ``slot_wait_timeout_s``, then a 503), so the trainer's concurrency must stay under
+  ``env_workers``.
+- Failure: a timed-out op or a dead pipe respawns the worker; the session's next op raises ``EnvWorkerDied`` (500 ->
+  ``run_transport_failed`` -> the group is dropped). Parked slots are retried by procslots; app.py retries a load once.
 """
 
 import asyncio

@@ -1,38 +1,17 @@
 """Stage D of the R2S pipeline: privileged top-k labels on the student's own episode.
 
-For every state with a tau (stage C's --tau row, or select.select_tau inline over the fold with the env's
-check and the --judge-file rows), the frozen base teacher scores the student's pilot episode in the privileged
-pass: the episode's ids (prompt + every turn to the last turn's end; the plain ids the labels are stored over)
-with tau rendered as one more user message right before the generation prompt, so every response position
-shifts by one constant offset. Every token of every assistant turn t >= div_turn gets the teacher's top-k at
-its shifted position (kind "hind"): deliberation, call and turns without a call alike, each once; the earlier
-turns, the prompt and the observations are context. dist = div_turn - t (<= 0). Rows and the summary record
-objective "suffix"; teacher_ft refuses any other labels. The logic is REF's (the campaign branch's
-miles_agent/r2s/label.py: ref_text_of and build_positions verbatim), the defaults the campaign's.
-
-The privileged prompt is a token splice (design D9), not a re-tokenization: the prompt's ids minus the
-generation prompt (tool_call_markup.generation_prompt_ids: the family's fixed template rendered twice and
-diffed), the hint as the template writes a user message (user_message_ids), the generation prompt again.
-It is byte-equal to REF's decode-rfind-re-encode surgery by construction, names no markup, and needs neither
-the transcript nor the reset observation, so it runs on the campaign's own states. The hint is REF's
-reference walkthrough (REF_HEADER, one line per teacher step, REF_FOOTER). --tito-model and
---chat-template-kwargs default to the --tokenizer-path dir's MODEL_FAMILIES row and stand in for the fields
-a campaign v1 row lacks (F8); a v2 row renders under its own.
+For every state with a tau (stage C's --tau rows, or select.select_tau inline), the frozen base teacher prefills the
+student's pilot episode with tau inserted as one more user message before the generation prompt. Every token of
+every assistant turn from div_turn on gets the teacher's top-k at its shifted position (objective "suffix";
+teacher_ft refuses any other). The privileged prompt is a token splice (tool_call_markup's generation_prompt_ids
+and user_message_ids), not a re-tokenization, so it names no markup.
 
     python -m miles_agent.r2s.label --env alfworld --states states.jsonl --fold fold.jsonl \\
         [--tau tau.jsonl | --judge-file judge.jsonl] --tokenizer-path <student HF dir> \\
         --teacher-url http://127.0.0.1:13141 --out labels.jsonl
 
---teacher-url is the server's base URL (the launcher's rule): the prefill posts to <url>/generate, derived
-once at the flag (common.generate_url). Row (REF label.py:273-288): {state_id, split, goal, div_turn,
-objective "suffix", ids, positions [{p, turn, dist, kind "hind", tgt_ids, tgt_lps}], meta {tau_sample,
-tau_steps, tau_won, offset, hint_tokens}}. A state is dropped, and the reason counted, as bad_div_turn,
-prompt_retok_mismatch (the prompt does not end with the generation prompt, or the row's template has none to
-diff), long_ctx (over --max-ctx with the hint), prefill_failed or no_positions. Rows are appended per state (a
-restart skips the state_ids present unless --force); the summary (the counts, labeled_frac, select_stats, the
-knobs, the resolved config) ends in LABEL_DONE, or in LABEL_FAIL with exit 2 under the env's label_frac_gate
-(--min-labeled-frac). --check-render re-renders a labeled row's messages with the hint and counts whether the
-full render tokenizes to the splice (a diagnostic; never a drop rule). --stop-file is honoured between states.
+Rows are appended per state (a restart skips the state_ids present unless --force). The summary ends in
+LABEL_DONE, or LABEL_FAIL with exit 2 below the env's labeled-fraction gate (--min-labeled-frac).
 """
 
 from __future__ import annotations

@@ -1,39 +1,20 @@
 """Build Miles prompt data for the scienceworld_env environment (TCOD-aligned task splits).
 
-Stdlib plus the env server's own task enumeration (gym_root/resources_servers/
-scienceworld_env/task_splits.py, the module the server validates rows against; no
-scienceworld / py4j / java here): a row names its task by task_name + var_num and the
-server loads it into a worker JVM at /reset time. The frozen TCOD eval taskset
-scienceworld_test1308.jsonl (1308 rows of {"task_name", "var_num"}) is not shipped:
-scripts/fetch_data.sh scienceworld writes it and SCIENCEWORLD_TEST_LIST names it
-(data/README.md).
-
-The prompt is prompts/scienceworld/<--prompt>.py (default "default"; prompts/README.md),
-rendered for --model (the HF checkpoint dir) by miles_agent/prompts.py: a prompt that
-demonstrates act calls (r2s_oneshot) carries the policy model's own tool-call markup, so
-the rows belong to that model family and the job builds them per run.
-
-Miles row (consumed with --prompt-data ... --input-key prompt --metadata-key
-metadata; actions travel as calls to the `act` tool declared per row — the
-engine's tool-call parser turns them into structured tool_calls, and the
-scienceworld_env server reads arguments["command"], no text parsing anywhere):
-    {"prompt": <the rendered prompt's messages>,
-     "metadata": {"tools": [ACT_TOOL], "task_name": ..., "var_num": ..., "split": ...,
-                  "max_episode_steps": ..., "data_source": "scienceworld/<task_name>"}}
+Stdlib plus the env server's own task enumeration (scienceworld_env/task_splits.py); no scienceworld or java here.
+A row names its task by task_name + var_num, which the server loads at /reset. The frozen TCOD eval taskset
+scienceworld_test1308.jsonl is not shipped: scripts/fetch_data.sh scienceworld writes it (SCIENCEWORLD_TEST_LIST).
+The prompt is prompts/scienceworld/<--prompt>.py rendered for --model, so the job builds the rows per model family.
 
 Splits (TCOD-aligned, arXiv 2604.24005; see task_splits.py):
     train        2294 rows - 17 train task types x first 50% variations
-    valid_seen    140 rows - seed-42 sample of train_heldout (train task types, variations
-                             DISJOINT from train; our addition, TCOD has no seen-task eval)
-    valid_unseen  134 rows - the FIRST 134 rows of the frozen TCOD test taskset (file order;
-                             the file is already seed-42 shuffled by the repro campaign)
+    valid_seen    140 rows - held-out variations of the train task types (our addition; TCOD has no seen-task eval)
+    valid_unseen  134 rows - the FIRST 134 rows of the frozen TCOD test taskset
     test_full    1308 rows - the full frozen TCOD eval set
 
 Outputs:
     scienceworld_train.jsonl     train split
-    scienceworld_eval274.jsonl   valid_seen rows FIRST, then valid_unseen — the
-                                 eval slice offsets in run.py index into this order
-    scienceworld_test1308.jsonl  the full frozen TCOD eval set (a final evaluation)
+    scienceworld_eval274.jsonl   valid_seen rows FIRST, then valid_unseen (run.py's eval slices index into this order)
+    scienceworld_test1308.jsonl  the full frozen TCOD eval set
 """
 
 import argparse

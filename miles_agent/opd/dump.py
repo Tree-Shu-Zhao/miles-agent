@@ -1,22 +1,12 @@
 """Per-process jsonl dump of training episodes in token space (the R2S pipeline's input).
 
-One row per finished training sample, REF's keys first (the campaign rows), the v2 fields after:
-  {"rollout_id", "index", "status", "reward" (metadata["reward"]: the env score the agent
-   returned; raw_reward is written by reward_routing, which runs after the generate hook),
-   "metadata" (game_file/split/data_source/max_episode_steps/goal_id/tools... - every
-   jsonable field but the bulky and the per-run ones), "env_metrics", "tokens" (prompt +
-   response), "response_length", "loss_mask", "turns": [[start, end, delib_end], ...]
-   (response-relative, turns.py),
-   "v": 2, "prompt" (the row's chat messages), "transcript" (the structured chat
-   env_loop_agent produced: prompt messages, the reset observation, assistant messages with
-   their tool calls, tool/user observations; None when the agent returned none),
-   "tito_model", "chat_template_kwargs" (the launch's render, for a stage that re-renders)}
-Stage A reads tokens/loss_mask/turns, stage B replays the transcript's assistant messages as
-a scripted_prefix, stage D splices into the prompt tokens; no stage parses chat text.
+One row per finished training sample: rollout_id, index, status, reward (the env score), metadata, env_metrics,
+tokens (prompt + response), response_length, loss_mask, turns ([start, end, delib_end], response-relative), and,
+from "v": 2 on, prompt, transcript (the agent's structured chat, or None), tito_model and chat_template_kwargs.
+The R2S stages read tokens, loss_mask, turns and the transcript; none parses chat text.
 
-Files: $MILES_OPD_DUMP_DIR/dump_<hostname>_<pid>.jsonl, appended and flushed per row so a
-killed job keeps everything written so far. The env var is the dump's one switch (the
-launcher's --opd-dump exports it to the actors).
+Files: $MILES_OPD_DUMP_DIR/dump_<hostname>_<pid>.jsonl, flushed per row so a killed job keeps what it wrote. That
+env var is the dump's only switch (the launcher's --opd-dump exports it to the actors).
 """
 
 import json

@@ -1,41 +1,17 @@
-"""ScienceWorld resources server — Gymnasium protocol (/reset + /step), driven by env_loop_agent.
+"""ScienceWorld resources server: Gymnasium protocol (/reset + /step), driven by env_loop_agent.
 
-Third env on the shared session-Gymnasium template (agent_utils.session_gym):
-same cookie-keyed session, same FIRST-``act``-tool-call action transport
-(structured ``{"command": ...}``; no text parsing), same TTL sweeper; this
-module owns only the ScienceWorld mechanics and presentation.
-
-- /reset: the run body names the task by ``task_name`` + ``var_num`` (plus an
-  optional ``split`` that is validated for membership, see task_splits.py).
-  The episode is loaded into one worker process holding one warm JVM
-  (_worker.py: ``env.load(task, var, "easy")`` on a persistent
-  ``ScienceWorldEnv``); the opening observation is TCOD's wording — the task
-  description, the current observation, the compact action templates and the
-  interactable objects (arXiv 2604.24005, SCIWORLD_TEMPLATE_NO_HIS).
-- /step: the command goes to the simulator UNCHANGED (no admissibility
-  check; TCOD has none). The observation is the simulator feedback followed
-  by the (unchanged) action templates and the CURRENT objects — TCOD's
-  per-step template re-lists both. Strict Gymnasium endings: terminated on
-  the simulator's done OR raw completion, truncated at ``max_episode_steps``.
-- Reward is dense and neutral: the running-max score delta / 100, so the
-  episode sum is TCOD's episode reward best_score/100 in [0, 1] (webshop-style
-  task_score); ``won`` is the raw simulator completion flag
-  (``env.server.getCompleted()``), never the wrapper's done. recipes own any
-  remap (the OPD arms zero the train reward anyway).
-- "No known action matches that input." counts as ``invalid_actions``
-  (no penalty, no special feedback — TCOD parity); a turn with no ``act``
-  call costs a step and returns the retry hint (base template).
-
-Failure semantics (frozen, see session_gym): env feedback is never reshaped;
-a JVM/worker failure raises (500) -> the base evicts the session and
-env_loop_agent reports ``run_transport_failed`` so the trainer drops the
-group. A bad row (unknown task, variation out of range, split mismatch) is a
-400 before any slot is taken. All slots busy for ``slot_wait_timeout_s`` is
-a 503 (trainer concurrency above ``env_workers``).
-
-``env_workers=0`` hosts the env in-process (one JVM per live session,
-blocking calls on an executor) — unit tests with a fake factory and an ops
-fallback, not the production shape.
+Built on agent_utils.session_gym; this module holds only ScienceWorld's mechanics and TCOD's presentation (arXiv
+2604.24005).
+- /reset: the row names ``task_name`` + ``var_num`` (and an optional ``split``, checked against task_splits.py); the
+  episode loads into a worker's warm JVM (_worker.py) and opens with TCOD's observation (task, observation, action
+  templates, objects).
+- /step: the command goes to the simulator unchanged (no admissibility check, as in TCOD); the observation re-lists
+  the templates and the current objects. Terminated on done or completion, truncated at ``max_episode_steps``.
+- Reward: the running-max score delta / 100, so an episode sums to TCOD's best_score/100; ``won`` is the simulator's
+  completion flag. Recipes own any remap.
+- "No known action matches that input." counts as ``invalid_actions``; a turn with no ``act`` call costs a step.
+- Failures: a JVM/worker failure is a 500 (the group is dropped); a bad row is a 400; no free slot within
+  ``slot_wait_timeout_s`` is a 503. ``env_workers=0`` runs the env in-process (unit tests, ops fallback).
 """
 
 import asyncio

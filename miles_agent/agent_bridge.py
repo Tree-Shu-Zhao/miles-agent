@@ -1,32 +1,17 @@
 """Miles <-> agent server adapter (agent function). Environment-agnostic.
 
-Miles calls ``run`` once per sample via
-``--custom-agent-function-path miles_agent.agent_bridge.run`` (with
-``--custom-generate-function-path miles.rollout.generate_hub.agentic_tool_call.generate``).
-Each call POSTs the task to an agent server's ``/run`` (a NeMo Gym agent:
-tool_call_agent / env_loop_agent; or miles_harbor's Harbor trial server),
-handing over the session's OpenAI-compatible URL as ``policy_base_url``; every
-model call the agent makes lands on Miles' session server and is recorded
-losslessly.
-The returned dict is merged into ``sample.metadata`` for the reward hook
-(``--custom-rm-path miles_agent.reward_routing.reward_func``).
+Wired as ``--custom-agent-function-path miles_agent.agent_bridge.run`` (with miles' agentic_tool_call generate).
+``run`` POSTs each sample's task to an agent server's ``/run`` (a NeMo Gym agent, or miles_harbor's trial server),
+passing the session's OpenAI-compatible URL as ``policy_base_url``, so miles' session server records every model
+call. The returned dict is merged into ``sample.metadata`` for miles_agent.reward_routing.
 
-Deliberately no miles imports (torch): this module must load on CPU-only
-machines for the offline tests and API-policy scans.
+No miles imports (torch): this module must load on CPU-only machines.
 
 Env vars:
-  AGENT_SERVER_URL   base URL of the agent server
-                 (default: http://127.0.0.1:8200), or several comma-separated
-                 (one per agent server): each episode goes to the one with
-                 the fewest episodes in flight, an abort to all.
-  AGENT_RUN_TIMEOUT  hard wall-clock cap in seconds for one /run call
-                 (default: 600; wiki episodes are a few short turns).
-  MILES_OPD_DUMP_DIR  the pilot dump (launcher --opd-dump): the agent's structured
-                 transcript (``messages``) is forwarded as metadata[TRANSCRIPT_KEY]
-                 for the OPD generate hook's dump rows, which pops it.
-
-Agents that cannot reach the session server's placed address get a reachable
-``base_url`` from miles itself (``--session-server-external-host``).
+  AGENT_SERVER_URL    agent server base URL (default http://127.0.0.1:8200); comma-separated for several: each
+                      episode goes to the one with the fewest in flight, an abort to all.
+  AGENT_RUN_TIMEOUT   wall-clock cap in seconds for one /run call (default 600).
+  MILES_OPD_DUMP_DIR  set for the OPD pilot dump: the agent's ``messages`` are forwarded as metadata[TRANSCRIPT_KEY].
 """
 
 import asyncio

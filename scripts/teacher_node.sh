@@ -1,27 +1,16 @@
 #!/bin/bash
-# The OPD teacher of a *_teacher topology: the allocation's LAST node serves it with sglang, outside ray, for
-# miles_agent.opd.teacher_scoring (the student's whole token stream goes in as input_ids, its sampled log-probs come
-# out: scoring only, so no chat template, no parser, no cuda graphs). Sourced by the training entry after
-# scripts/lib/sglang.sh; no scheduler call, so a plain machine runs the teacher side with SYNC_DIR on a filesystem
-# the head sees.
-#   teacher_node_main   the teacher node: start, wait for /health_generate, publish $SYNC_DIR/TEACHER_URL
-#                       (http://<node ip>:13141, written whole: .tmp then mv) or touch $SYNC_DIR/TEACHER_FAILED;
-#                       serve until $SYNC_DIR/ENDED (the head's cleanup drops it) or the server dies (TEACHER_FAILED,
-#                       exit 1); TEACHER_ENDED. TERM / USR1 are logged and served through: a preemption's save on
-#                       the head must never be cut short by this task dying first (the wrapper's kill-on-bad-exit). Exits.
-#   teacher_gate        the head, once gym is up: TEACHER_URL (an already serving teacher) wins, else wait for
-#                       TEACHER_URL / TEACHER_FAILED, checking PREEMPT_SENTINEL every poll (a preemption during the
-#                       teacher's boot: TEACHER_GATE_PREEMPT and the entry's "PREEMPT before launch" exit 0,
-#                       so the caller's preempt handling requeues at once, not after the wait); curl
-#                       /health_generate; the tokenizer probe (python3 -m miles_agent.launcher tokenizer-probe
-#                       <student> <teacher>, its stderr kept in ${RUNS_DIR:-$MILES_AGENT_RESULTS/runs}/<RUN_TAG>_tokenizer_probe_<JOB_ID>.log:
-#                       TOKENIZER_PROBE_FAIL is the drift FATAL, anything else "the probe could not run";
-#                       TEACHER_TOKENIZER_CHECK=0 skips it, as does an external URL with no teacher dir named);
-#                       exports TEACHER_URL_ARG="--teacher-url <url>" for the recipe's --algo opd; TEACHER_GATE_OK.
-# Knobs: TEACHER_MODEL (a name under $MILES_AGENT_MODELS) or TEACHER_HF (the dir); TEACHER_DP 4 (TP 1),
-# TEACHER_MEM_FRAC 0.75, TEACHER_CONTEXT_LEN 33792 (the arm's 32768 context + 1024: an episode that fills the
-# student's context still scores, sglang refuses an input at its limit), TEACHER_WAIT_TRIES 480 (x 5 s: the
-# campaign's value, a MoE teacher loads slowly); SYNC_DIR, MY_IP, POLICY_HF, RUN_TAG are the caller's.
+# scripts/teacher_node.sh — the OPD teacher of a *_teacher topology: the allocation's last node serves it with sglang,
+# outside ray, for miles_agent.opd.teacher_scoring (scoring only: no chat template, no parser, no cuda graphs).
+# Sourced by the training entry after scripts/lib/sglang.sh; no scheduler call.
+#   teacher_node_main   start the server, wait for /health_generate, publish $SYNC_DIR/TEACHER_URL
+#                       (http://<node ip>:13141) or touch $SYNC_DIR/TEACHER_FAILED; serve until $SYNC_DIR/ENDED
+#                       (TEACHER_ENDED). TERM / USR1 are logged and serving goes on, so a preemption's save on the
+#                       head is never cut short.
+#   teacher_gate        on the head once the gym is up: TEACHER_URL if set, else wait for the teacher node (checking
+#                       PREEMPT_SENTINEL); check /health_generate and that the student's and teacher's tokenizers match
+#                       (TEACHER_TOKENIZER_CHECK=0 skips it); export TEACHER_URL_ARG; TEACHER_GATE_OK.
+# Knobs: TEACHER_MODEL or TEACHER_HF; TEACHER_DP 4 (TP 1), TEACHER_MEM_FRAC 0.75, TEACHER_CONTEXT_LEN 33792 (the
+# arm's 32768 context + 1024), TEACHER_WAIT_TRIES 480 (x 5 s); SYNC_DIR, MY_IP, POLICY_HF, RUN_TAG are the caller's.
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 TEACHER_PORT=13141
 

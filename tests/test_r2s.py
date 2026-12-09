@@ -1,23 +1,11 @@
-"""miles_agent/r2s: the per-env selection table, the one selection rule, the transcript split and the io
-every stage shares (design.md sections 4.1, 4.2; C9), stage A's divergence mining (section 4.3, F8; C10),
-stage B's proxy-free takeover (section 4.4, D5, D6, D16, F5; C11), stage J's WebShop judge (section 4.5,
-D6, D15; C12), stage D's token-spliced privileged labels (section 4.6, D9, F4, F8; C13) and stage E's teacher FT
-around the GPU (section 4.7, D18; C14).
+"""miles_agent/r2s: the selection table and rule, the transcript split and the shared io (design.md 4.1, 4.2), and
+stages A (divergence mining, 4.3), B (takeover, 4.4), J (WebShop judge, 4.5), D (token-spliced labels, 4.6) and
+E (teacher FT, 4.7).
 
-The selection tests build stage B rows by hand in REF's schema (state_id, sample, replay_ok, won, done,
-takeover_steps, last_observation, terminal_key); the one-shot prompt comes from prompts/alfworld/r2s_oneshot.py
-as a dump row carries it (role/content messages, the demonstration turns flattened to text). Stage A's CLI runs
-over a dump in the fake tokenizer's vocabulary with a fake prefill (the student-teacher gap is tok / 100 at
-every scored position) behind a stand-in transformers; its F8 default reads the real MODEL_FAMILIES through
-test_launcher's stubs (launcher imports miles at module level). Stage B's CLI runs over a fake POST <gym>/run
-that answers what env_loop_agent returns (app.py:279-296) from a script, and once over the real agent with
-test_env_loop_agent's fakes, so the body the stage builds and the reply it reads are the agent's own. Stage J's
-CLI runs against a chat-completions endpoint stood in by httpx.MockTransport over text_rich pages as webshop_env
-renders them. Stage D's splice is checked against REF's literal surgery, re-implemented here as the oracle (the
-only place the ChatML literals appear), on the real one-shot prompt rendered through the fixed templates; its CLI
-runs over states whose prompt ids are such renders, with a fake prefill whose top-k names the scored position.
-Stage E's split, label checks, CLI defaults, eval schedule, export sidecars and report run without torch; the
-loss runs on CPU tensors where torch is installed and skips elsewhere.
+No GPU: stage A runs over a fake tokenizer and prefill; stage B against a fake POST <gym>/run that answers what
+env_loop_agent returns (app.py:250-267), and once over the real agent; stage J against an httpx.MockTransport chat
+endpoint; stage D's splice against REF's literal surgery, re-implemented here as the oracle (the only place the
+ChatML literals appear). Stage E's loss runs on CPU tensors where torch is installed and skips elsewhere.
 """
 
 import argparse
@@ -977,7 +965,7 @@ def _reply(
     reward=None,
     invalid_actions=0.0,
 ):
-    """What env_loop_agent returns for the stage's body (app.py:279-296): the prompt re-emitted, the reset
+    """What env_loop_agent returns for the stage's body (app.py:250-267): the prompt re-emitted, the reset
     observation, the replayed prefix with the dump's observations (``obs`` overrides them by index,
     ``scripted_steps`` cuts the replay short), then ``teacher`` = [(assistant message, observation), ...]."""
     div_turn = state["div_turn"]

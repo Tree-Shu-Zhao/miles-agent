@@ -1,22 +1,13 @@
 """Score a finished episode on the standalone sglang teacher: the sampled-token log-probs
 miles' OPD loss reads (Sample.teacher_log_probs, one per response token).
 
-The student's merged token stream (prompt + every assistant turn + every injected
-observation) goes to the teacher's /generate byte-identically as input_ids with
-max_new_tokens 0 and return_logprob - miles' own scoring request
-(rollout/on_policy_distillation.py) - so the teacher sees exactly the student's context,
-the student's own earlier turns included (the paper's separately served teacher).
-Observation tokens (loss_mask 0) are not scored: 0.0, which the loss masks out anyway.
-A teacher token id that differs from the student's at a scored position is a tokenizer or
+The student's merged token stream goes to the teacher's /generate as input_ids with max_new_tokens 0 and
+return_logprob (miles' own scoring request), so the teacher sees exactly the student's context. Observation tokens
+(loss_mask 0) get 0.0. A teacher token id that differs from the student's at a scored position is tokenizer or
 template drift and is never trained on.
 
-Endpoint contract (sglang /generate, the one miles' stock OPD reward reads):
-  meta_info.input_token_logprobs[i] = [logprob, token_id, text] for input position i
-  meta_info.input_top_logprobs[i]   = [[logprob, token_id, text] * k]   (prefill, top_k > 0)
-  position 0 has no prediction and is None (some versions omit it entirely).
-
-miles' helpers are imported lazily: they pull torch, which only the actors and the
-pipeline's stage servers have.
+Endpoint: meta_info.input_token_logprobs[i] = [logprob, token_id, text] (input_top_logprobs[i] for top_k > 0);
+position 0 is None or omitted. miles' helpers are imported lazily (they pull torch).
 """
 
 import asyncio

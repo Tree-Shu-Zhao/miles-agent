@@ -1,22 +1,8 @@
-"""Engine-tier tests (py3.10 world).
+"""Engine-tier tests (py3.10), against the fake engine factory (no pyserini/JVM/spaCy).
 
-Three layers, all against the fake engine factory (no pyserini/JVM/spaCy):
-- WebshopEngineWorkerPool: spawns REAL worker processes; env behavior is
-  scripted through the factory_module seam (fake_engine_factory) because
-  monkeypatching cannot cross the spawn boundary. This is the concurrency lever
-  under test — placement, isolation, respawn, stale-session invalidation,
-  per-worker executor fairness, dead-slot parking/revival, shutdown.
-- WebshopSharedBackend: in-process single engine + RLock; the factory functions
-  are monkeypatched on the server module (no spawn, so monkeypatch is enough).
-- create_app: the FastAPI protocol (410-on-unknown is the contract the py3.13
-  adapter's _engine_client depends on; ValueError -> 400, other -> 500).
-- Content addressing: reset by goal_id == reset by list position, an unknown
-  goal_id is a 400 that registers nothing, /goals + /health.goals_digest are
-  what export_goals.py freezes the dataset from (tested end to end over a real
-  loopback port, since the CLI speaks stdlib urllib).
-
-A gated TestRealEngine at the bottom runs the true vendored stack when
-$WEBSHOP_VENDOR + $WEBSHOP_DATA_DIR point at a built catalog.
+Covers the worker pool (real spawned workers), the shared backend, the FastAPI protocol (410 / 400 / 500), goal_id
+addressing and export_goals.py end to end. TestRealEngine runs the real stack when $WEBSHOP_VENDOR and
+$WEBSHOP_DATA_DIR point at a built catalog.
 """
 
 import contextlib

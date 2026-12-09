@@ -1,40 +1,24 @@
 # pyright: reportMissingImports=false
 """Eval-only re-decoding of a saved checkpoint under the recipe's own evaluation protocol.
 
-The paper reports a cell from its final checkpoint under three decodes: the in-training eval after
-step 150 (seed 42, T 0.4, 4096 tokens per turn) and two eval-only passes over the same weights with
-fresh seeds (43, 44); the number is mean +- std of ``eval/<slice>/env/won`` (WebShop: won, never
-purchased; ScienceWorld: ``env/won``, its top-level eval key is the shaped score). The anchors
-(teacher alone, student alone) go through the same path. Glue over the recipe script (``run.py``, or
-``opd.py`` for the OPD arms), which keeps every protocol flag:
+A cell is reported as mean +- std of ``eval/<slice>/env/won`` over three decodes of its final checkpoint: the
+in-training eval (seed 42) and two eval-only passes (seeds 43, 44). This wraps the recipe script (``run.py``, or
+``opd.py`` for the OPD arms; it must expose its args dataclass and ``SPEC``):
+  1. ``--num-rollout 0`` under colocated_1n: train.py's eval-only branch pushes the loaded weights, evals once and
+     returns.
+  2. A load view ``<arm>/eval_view_<it>/`` (a symlink to ``iter_<it>`` plus its own tracker) makes ``--load`` pick
+     exactly that iteration without touching the arm's tracker. It is built only once the arm's tracker reaches
+     ``it`` (an iter_ dir appears before its save completes). Save ids are 0-based: a 150-step arm ends at
+     iter_0000149.
+  3. ``--eval-base``: no ``--load``; debug_rollout_only serves POLICY_MODEL's HF dir as is (how the anchors were run).
 
-1. ``--num-rollout 0`` under ``--topology colocated_1n``: train.py's eval-only branch
-   (3rdparty/miles/train.py:115) pushes the loaded weights to the engines, runs one eval pass and
-   returns; train_async.py has no such branch.
-2. A load view: ``<arm>/eval_view_<it>/`` holds a symlink to the arm's ``iter_<it>`` plus its own
-   ``latest_checkpointed_iteration.txt``, so the ``--load`` that ``patch_execute_train`` appends (with
-   ``--no-load-optim --no-load-rng``) picks exactly that iteration and the arm's own tracker is never
-   touched. The view is built only once the arm's tracker has reached ``it``: the iter_ dir appears
-   before the save completes (the partial-checkpoint pitfall) and the tracker is Megatron's completion
-   marker. Save ids are 0-based: the final checkpoint of a 150-step arm is ``iter_0000149``.
-3. ``--eval-base``: no ``--load``; ``--mode debug_rollout_only`` with ``--skip-prepare`` builds no
-   Megatron actor and the engines serve the HF dir of POLICY_MODEL (``--hf-checkpoint``). The paper ran
-   every anchor this way: the Qwen3-30B-A3B MoE weight push dies in sglang's flattened-bucket update
-   (expert w13 shape mismatch), and the rollout-only numbers matched the pushed ones (Qwen3.5-9B
-   ALFWorld 52.1/53.0 vs 51.4/53.0, 2026-09-12).
-
-The recipe script exposes its args dataclass (``ScriptArgs`` in run.py, ``OpdArgs`` in opd.py: the one
-BaseScriptArgs subclass it defines) and ``SPEC`` (opd.py's through its ``run``); cleanup / prepare /
-execute are the launcher's, as in every recipe's ``main``.
-
-Entry lines (scripts/run_local.sh, or scripts/eval_ckpt.sh; one decode per run, RUN_TAG = the decode's own tag):
+Usage (scripts/run_local.sh or scripts/eval_ckpt.sh; one decode per run):
     RECIPE=<env> RUN_SCRIPT=eval_ckpt.py TOPOLOGY=colocated_1n \\
         EXTRA_ARGS="--recipe-script opd.py --eval-load-tag <arm RUN_TAG> --seed 43"   # then --seed 44
     RECIPE=<env> RUN_SCRIPT=eval_ckpt.py TOPOLOGY=colocated_1n POLICY_MODEL=<HF dir name> \\
         EXTRA_ARGS="--recipe-script opd.py --eval-base --seed 42"                        # anchors: 42, 43, 44
-``--eval-load-iter N`` waits for the arm's tracker to reach N; the default -1 takes what it names now.
-An arm trained with a non-default ``--num-rollout`` needs the same flag on its eval job line: the save-id
-bound (``num_rollout - 1``) is read from this invocation, not from the arm.
+``--eval-load-iter N`` waits for the tracker to reach N (default -1: whatever it names now). An arm trained with a
+non-default ``--num-rollout`` needs the same flag here.
 """
 
 import argparse

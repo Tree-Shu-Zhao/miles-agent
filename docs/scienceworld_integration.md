@@ -75,7 +75,7 @@ simulator mechanics and presentation are new.
   the scienceworld 1.2.3 build, copied from the author's earlier environment
   code). `SCIW_JAR` (alias of `SCIENCEWORLD_JAR`) overrides; `""` (no file, no
   knob) falls back to the wheel's bundled jar.
-- JDK: Java 11+ — `SCIW_JAVA_HOME=<a JDK dir>`, else the first `java` on PATH (the author's runs used a JDK 17; the same floor as WebShop's runtime, `env_servers/webshop/setup.sh:70` `openjdk=11`, and the README's Install line).
+- JDK: Java 11+ — `SCIW_JAVA_HOME=<a JDK dir>`, else the first `java` on PATH (the author's runs used a JDK 17; the same floor as WebShop's runtime, `env_servers/webshop/setup.sh:56` `openjdk=11`, and the README's Install line).
   `SCIENCEWORLD_JAVA_HOME` and `JAVA_HOME` are the same knob under its other
   names (read in that order). py4j execs the first `java` on PATH; the worker
   processes put `$SCIW_JAVA_HOME/bin` there themselves. The training entry's

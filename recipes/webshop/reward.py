@@ -1,32 +1,19 @@
 """webshop reward shaping: map the env-truth score to the training reward.
 
-Plugged into miles_agent/reward_routing.py via REWARD_SHAPING_PATH=reward.shape
-(set by run.py). The env's /step reward (and thus env_score here) is the RAW
-WebShop score in [0,1] at the buy step - the neutral env truth that eval reads
-(--eval-reward-key env). Unlike alfworld (whose env score already IS its binary
-training reward), WebShop's env-truth score and its RL reward genuinely differ,
-so this shape is NOT the identity even at defaults; it gives the standard
-WebShop training reward (10 iff perfect purchase).
+Plugged in via REWARD_SHAPING_PATH=reward.shape (set by run.py). The env's reward is the raw WebShop score in [0,1]
+at the buy step, which eval reads (--eval-reward-key env). The training reward differs, so unlike alfworld's this
+shape is NOT the identity at defaults:
 
     train = SCALE * base - penalties
       base = task_score          if WEBSHOP_DENSE_REWARD=1  (Turn-PPO, 2512.17008)
            = won (0/1)           otherwise  (10-iff-perfect, the default)
       SCALE = WEBSHOP_REWARD_SCALE                      (default 10.0)
       penalties = WEBSHOP_INVALID_PENALTY  * invalid_actions
-                + WEBSHOP_FORMAT_PENALTY   * action_format_errors
+                + WEBSHOP_FORMAT_PENALTY   * action_format_errors  (default 0.1; docs/webshop_integration.md)
                 + WEBSHOP_STEP_PENALTY     * step_count
 
-won / task_score / the counters ride in sample.metadata["env_metrics"]
-(env_loop_agent merged the terminal /step info; agent_bridge forwarded it).
-WEBSHOP_FORMAT_PENALTY defaults to 0.1: on the same canonical held-out 500,
-wstrain4 (0.1) beat wstrain3 (0) 0.820 vs 0.794 won and drove
-action_format_errors from ~9/episode to 0 by step ~40, where the unpenalized
-run still made ~1/episode at step 250. Set it to 0 for the unpenalized arm.
-The other coefficients default 0; e.g. set WEBSHOP_INVALID_PENALTY=0.1 to
-penalize inadmissible actions as well. The WEBSHOP_*
-knobs reach this module through the ray runtime env (run.py forwards every
-WEBSHOP_* var from the job environment); the resolved values are logged once
-at import so a penalty arm is visible in the driver log.
+The counters come from sample.metadata["env_metrics"]. run.py forwards every WEBSHOP_* variable to the ray actors;
+the resolved values are logged once at import.
 """
 
 import logging

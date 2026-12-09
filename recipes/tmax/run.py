@@ -1,77 +1,25 @@
 """TMax's terminal-agent RL on miles-agent, matched to TMax-4B.
 
-TMax (AllenAI, arXiv 2606.23321; hamishivi/tmax @6d3d606c, training/open-instruct/scripts/tmax/RL/qwen35_4b.sh)
-trains Qwen3.5-4B with outcome-only RL on TMax-15K, 14,601 synthetic terminal tasks each in its own prebuilt image,
-and lifts TB-Lite from 31.8 to 42.6 (TB 2.1 14.2 -> 19.9, TB 2.0 16.6 -> 18.9; released checkpoint: step 200). This
-recipe keeps its harness, budgets and loss; its tasks are TMax-13K v1.1 (harbor:tmax/tmax-13k-v1.1@v1.1, 13,565 tasks
-of the same images, the set NeMo-RL's TMax runs train on) as Harbor tasks (recipes/tmax/prepare.py tasks-v1.1), run
-by miles_harbor's trial server with TMax's own harness, vanillux (miles_harbor.vanillux), beside the sandbox.
+Reference: TMax (arXiv 2606.23321; hamishivi/tmax @6d3d606c, training/open-instruct/scripts/tmax/RL/qwen35_4b.sh),
+Qwen3.5-4B with outcome-only RL, TB-Lite 31.8 -> 42.6. Tasks: TMax-13K v1.1 as Harbor tasks (recipes/tmax/prepare.py),
+run by miles_harbor's trial server with TMax's harness, vanillux. Batch, loss (GRPO's centered advantage, DPPO via
+miles_agent.dppo), optimizer, sampling and budgets are TMax's and are spelled out below. Where we differ:
+  - sampling is unseeded (seeded calls cut runaway replies but rule out MTP and scored 2.2 points lower on TB 2.1);
+  - TMax v1.1's rollout: only a reply's first tool call runs; a command past its 120 s ends the episode (reward 0);
+  - Harbor's verifier runs after submit (600 s); no submit = reward 0 (HARBOR_REWARD_REQUIRES_SUBMIT=1);
+  - the agent's clock is v1.1's task.toml 600 s (or HARBOR_AGENT_TIMEOUT_S); past it reward 0;
+  - OpenSandbox with v1.1's 2 GB / 1 CPU as hard limits, network on;
+  - sglang engines (trtllm_mha, 64-token pages) instead of vLLM; staleness 4 spans ~8-9 min here, not ~30;
+  - the trainer runs at TP 1 (all data parallel) with --skip-actor-forward-only.
 
-    TMax-4B (qwen35_4b.sh)                          this recipe
-    hamishivi/Qwen3.5-4B (Qwen3.5-4B's weights,      Qwen3.5-4B, thinking on (enable_thinking), each turn
-      a template keeping every turn's <think>)        appended to the session's tokens, so every turn's
-                                                      thinking stays in context
-    8 prompts x 32 samples, 1 optimizer step,        --rollout-batch-size 8 --n-samples-per-prompt 32
-      500 steps                                        --global-batch-size 256 --num-rollout 500
-    groups of one reward dropped and refilled        miles_agent.dapo_filter (also drops groups with a
-      (active sampling)                                transport failure: a trial without a reward)
-    advantage r - mean(group), no std                 --disable-grpo-std-normalization
-    token-level loss, masked tokens in the count     --calculate-per-token-loss
-    DPPO, binary TV 0.1 against the engine's         miles_agent.dppo (--use-rollout-logprobs, PPO's clip off,
-      log-probs, ratio cap 10, no PPO clip, no TIS,    the ratio's gradient weight capped at 10)
-      no KL
-    lr 1e-6 constant, AdamW wd 0, grad clip 1        same
-    T 1.0, top-p 1.0                                  same
-    every call of an episode seeded: vLLM, seed      every call samples anew; seeded calls (tmax4b4) cut
-      42 + j for sample j of a prompt, sent with       the repetition and runaway replies, but they rule out
-      each call, a generator seeded anew per call      MTP and scored 2.2 points lower on TB 2.1
-    16,384 tokens a turn, 67,584 in all (2,048       vanillux's budgets (max_tokens, max_response_tokens,
-      prompt + 65,536 replies and tool output),        max_context_tokens; each bash call of a reply a step);
-      64 tool calls, 120 s a command                   the engines and the trainer take CONTEXT_MARGIN more
-                                                      for its estimate of tool output
-    the tests run by the submit's command, in its    Harbor's verifier once the agent has submitted, 600 s
-      120 s (past them: no reward, the episode         (prepare.py's TRAIN_VERIFIER_TIMEOUT, as NeMo-RL's)
-      goes on)
-    no clock on an episode                            the agent's clock: v1.1's task.toml 600 s, or
-                                                      HARBOR_AGENT_TIMEOUT_S when the job sets it: past it
-                                                      reward 0, trained (staleness drops most such groups)
-    a sandbox out of memory: reward 0, the end       past v1.1's 2 GB limit the sandbox's cgroup OOM killer
-                                                      kills a process in it; the episode goes on
-    fully async, 4 steps of staleness, in-flight     --fully-async --max-weight-staleness 4 (in-flight
-      weight updates (~7 min a step: ~30 min)          requests retract onto the new weights; at our ~2 min a
-                                                      step the 4 versions span ~8-9 min, not TMax's ~30)
-    FP32 LM head (trainer and vLLM)                   the engines' (--sglang-enable-fp32-lm-head) and the
-                                                      trainer's (miles --fp32-lm-head: fp32 logits computed
-                                                      in log_probs_chunk_size chunks)
-    vLLM engines                                      sglang engines, attention by trtllm_mha in 64-token pages
-                                                      (attention_backend; sglang's pick, triton, decodes 1.5-1.7x
-                                                      slower on the engines used)
-    no submit: reward 0, tests not run                HARBOR_REWARD_REQUIRES_SUBMIT=1 (trial server)
-    sandboxes 4 GB, no CPU limit, internet on;       OpenSandbox (miles_harbor.opensandbox_env): v1.1's
-      the image as it is                               task.toml, 2 GB and 1 CPU as hard limits, the task's
-                                                      network (on) for the agent and the tests alike
-                                                      (OpenSandbox cannot cut a sandbox's egress for the
-                                                      agent's phase alone); the image with v1.1's Dockerfile
-                                                      run on it (/logs/verifier, /app -> /workspace when the
-                                                      image has no /app) as an overlay at the sandbox's start
-    16 learners (2 nodes, ZeRO-3 + SP 4) and 16      --train-nodes / --rollout-nodes of the job's 8-GPU
-      vLLM TP1 engines (2 nodes)                       nodes: TP 1, the data-parallel width the rest
+The launch platform is miles_agent.launcher's; this module holds only TMax's settings.
 
-The trainer is at TP 1: Qwen3.5-4B fits one 178 GiB GPU with a 69,632-token micro-batch (full recompute, the log-probs in
---log-probs-chunk-size chunks, the allocator's expandable segments: TRAIN_ENV_VARS), so every training GPU is a
-data-parallel rank and --skip-actor-forward-only (one optimizer step a batch: the trainer's own log-probs are the
-step's) drops the separate forward pass.
-
-The launch platform (checkpoint conversion, cleanup, checkpoints with resume and the preemption sentinel, session
-servers and router, the engines' parser, the actors' environment, the submission) is miles_agent.launcher's, shared
-with every recipe; this module holds TMax's science.
-
-Usage (bash scripts/run_local.sh --recipe tmax ... with AGENT_SERVER_URL set to the trial server(s); the driver flags:
+Usage (normally via scripts/run_local.sh --recipe tmax, AGENT_SERVER_URL pointing at the trial server(s)):
     AGENT_SERVER_URL=http://<env host>:8200 python run.py --run-tag tmax1 --topology fully_async --train-nodes 1 \\
         --rollout-nodes 3 --num-gpus-per-node 8 --base-dir $MILES_AGENT_MODELS/torch_dist_v5 \\
-        --hf-checkpoint $MILES_AGENT_MODELS/Qwen3.5-4B --ref-load $MILES_AGENT_MODELS/torch_dist_v5/Qwen3.5-4B_torch_dist \\
-        --save-dir $MILES_AGENT_RESULTS/tmax1/ --prompt-data $MILES_AGENT_DATA/harbor/tmax_rows/train.jsonl \\
-        --eval-prompt-data $MILES_AGENT_DATA/harbor/tmax_rows/train.jsonl
+        --hf-checkpoint $MILES_AGENT_MODELS/Qwen3.5-4B \\
+        --ref-load $MILES_AGENT_MODELS/torch_dist_v5/Qwen3.5-4B_torch_dist \\
+        --save-dir $MILES_AGENT_RESULTS/tmax1/ --prompt-data $MILES_AGENT_DATA/harbor/tmax_rows/train.jsonl
 """
 
 import json

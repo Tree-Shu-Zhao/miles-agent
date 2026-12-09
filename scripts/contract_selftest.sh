@@ -1,27 +1,17 @@
 #!/bin/bash
-# scripts/contract_selftest.sh — the no-cluster self-test of the wrapper <-> entry contract (docs/cluster.md): what
-# a job wrapper's maintainer runs against a checkout of this repo before pinning its SHA, and what anyone runs after
-# scripts/setup.sh — no GPU, no scheduler, no model, nothing started. Under a fake Contract A (`. tests/fake_env.sh`)
-# or in a bare shell it
-#   1. parses every public script: `bash -n` over scripts/**/*.sh and the example wrappers under examples/slurm/;
-#   2. lists every Contract A name of tests/contract_vars.txt (`CONTRACT_VAR name=<n> state=set|unset`);
-#   3. runs the entries' contract_check (CONTRACT_VERSION unset = local mode; a major other than 1 is a FATAL);
-#   4. runs `scripts/run_local.sh --dry-run --recipe ${RECIPE:-alfworld} --run-tag selftest` with
-#      GPUS_PER_NODE=${GPUS_PER_NODE:-1} and, when POLICY_HF is unset, a stub policy dir (an empty config.json at
-#      ${TMPDIR:-/tmp}/miles-agent-selftest/policy: ONE dir, created once and overwritten by every run, never removed)
-#      so that the dry run does not WARN about the policy, and checks that its `DRY_RUN driver:` line carries
-#      `--save-trigger-sentinel <PREEMPT_SENTINEL>.save` (the wrapper's sentinel, else $MILES_AGENT_RESULTS/
-#      selftest/stop; the entry raises the trigger when the sentinel appears) and
-#      `--save-dir <MILES_AGENT_RESULTS>/selftest/` (= the wrapper's RESULTS_DIR when it exports one);
-#   5. checks that the example wrappers carry none of --account --partition --qos --container-image outside a comment
-#      (a site's lines stay comments);
-#   and ends with `CONTRACT_SELFTEST_OK vars=<set>/<total>`.
+# scripts/contract_selftest.sh — the no-cluster self-test of the wrapper <-> entry contract (docs/cluster.md): run it
+# before pinning this repo's SHA in a job wrapper, or after scripts/setup.sh. No GPU, scheduler or model. Steps:
+#   1. `bash -n` over scripts/**/*.sh and the example wrappers under examples/slurm/;
+#   2. list every Contract A name of tests/contract_vars.txt (`CONTRACT_VAR name=<n> state=set|unset`);
+#   3. contract_check (CONTRACT_VERSION unset = local mode; a major other than 1 is a FATAL);
+#   4. `scripts/run_local.sh --dry-run --recipe ${RECIPE:-alfworld} --run-tag selftest` (a stub policy dir when
+#      POLICY_HF is unset), checking that its driver line carries --save-trigger-sentinel and --save-dir;
+#   5. check that the example wrappers carry none of --account --partition --qos --container-image outside a comment;
+#   then `CONTRACT_SELFTEST_OK vars=<set>/<total>`.
 #
 #   scripts/contract_selftest.sh [--dry-run]
-#     --dry-run (also DRY_RUN=1): the listing of step 2 (reads only), then `DRY_RUN bash_n:`, `DRY_RUN run_local:` and
-#     `DRY_RUN grep_example:` with the argv of steps 1, 4 and 5; exit 0 before any side effect, without the marker.
-#   Every failure prints `FATAL: <text>` first. Knobs: RECIPE (alfworld), GPUS_PER_NODE (1), POLICY_HF (else the
-#   stub), the roots and tool overrides of scripts/lib/common.sh, local.env.
+#     --dry-run (also DRY_RUN=1): step 2, then the argv of steps 1, 4 and 5; exit 0, no marker.
+#   Failures print `FATAL: <text>`. Knobs: RECIPE (alfworld), GPUS_PER_NODE (1), POLICY_HF, local.env.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

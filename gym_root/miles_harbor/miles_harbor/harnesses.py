@@ -2,26 +2,17 @@
 
     agents: [{import_path: "miles_harbor.harnesses:MiniSweAgent", model_name: ..., kwargs: {...}}]
 
-Harbor's install() of an agent fetches it into every trial's container (uv, npm, curl | sh). Here
-a harness is built once per version into a pack, which every sandbox sees read-only at PACK_ROOT
-(HARBOR_PACK_ROOT, default ~/.cache/miles-harness; a sandbox backend may mount a pack
-there). install() keeps the system packages
-Harbor's install() puts in the image, so the agent works in the image it has on docker, and links
-the pack's executables where Harbor's run() looks for them. Everything else is Harbor's own: the
-options, the config, run(), the trajectory.
+Harbor's install() fetches an agent into every trial's container. Here a harness version is built once into a pack
+(gym_root/miles_harbor/packs/harbor_packs.sh) that every sandbox sees read-only at PACK_ROOT (HARBOR_PACK_ROOT, default
+~/.cache/miles-harness). install() keeps the system packages Harbor's install() puts in the image and links the pack's
+executables where run() looks for them; the options, config, run() and trajectory stay Harbor's. A pack is
+``<PACK_ROOT>/<name>/``: VERSION and one tree per C library (``glibc/``, ``musl/``); a version ``<version>+miles<N>``
+adds miles' own extensions.
 
-A pack is ``<PACK_ROOT>/<name>/``: VERSION (the harness's version) and one tree per C library,
-``glibc/`` and ``musl/`` (the image's, told apart as Harbor's codex install() does), each holding
-what the links point to; a local version, ``<version>+miles<N>``, is the harness and miles' own
-extensions to it (gym_root/miles_harbor/packs/harbor_packs.sh). A harness is one class here, Harbor's agent and
-its Pack; HARNESSES maps the names Harbor knows them by to the classes. A harness that runs beside the
-sandbox, in the trial's process, has no pack and a module of its own (miles_harbor.vanillux: TMax's).
-
-A harness's ENDPOINT is how it is pointed at an OpenAI-compatible model server (an sglang endpoint
-for an evaluation, miles' session server for a rollout): the model name Harbor hands it and the env
-its run() reads the server and key from. For a rollout (miles_harbor.trial_server) a harness also
-says how its options take a rollout's limits (rollout_kwargs: its turns, its tokens per reply) and
-how its run ended (outcome: from its own log, which Harbor does not read for it).
+HARNESSES maps Harbor's agent names to the classes here. A harness's ENDPOINT says how it is pointed at an
+OpenAI-compatible server (sglang for an evaluation, miles' session server for a rollout); for a rollout it also says
+how its options take the rollout's limits (rollout_kwargs) and how its run ended (outcome, from its own log). A
+harness that runs beside the sandbox (miles_harbor.vanillux) has no pack.
 """
 
 import copy

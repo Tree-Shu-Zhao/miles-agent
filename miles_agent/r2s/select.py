@@ -1,25 +1,15 @@
 """Stage C of the R2S pipeline: the per-env table and the one selection rule.
 
-The paper's rule (4_method.tex:16; x_appendix_analysis_method.tex:62 for tab:main): a state's
-takeovers pass a check that tells a finishing takeover from a failing one, the passing ones are
-grouped by how they end, the state is kept when the largest group holds at least m of them, and
-the shortest takeover of that group (then the lowest sample) is tau. Two checks, one function:
-``vote`` admits the takeovers that ended inside the turn budget (ScienceWorld: on the simulator's
-completion message, ``done_regex``) and groups them by the terminal observation; ``judge`` admits
-the ones stage J approved (WebShop: each purchase read against the instruction) and groups them
-by the item bought (``purchased_asin``). ENV_DEFAULTS are the campaign's values
-(the campaign branch's submit script): ALFWorld m=2, ScienceWorld
-m=1 with "Task completed.", WebShop the judge with m=1 and no label gate; takeovers with a
-format-faulted step admitted everywhere (ALLOW_INVALID 1). An override is --env-config (a json
-table laid over ENV_DEFAULTS) or a flag, never a new default, so a selection run alone is a
-config change. No gate here: the paper gated the labeled fraction at stage D.
+A state's takeovers pass the env's check, the passing ones are grouped by how they end, the state is kept when the
+largest group holds at least m, and that group's shortest takeover is tau. Checks: ``vote`` (ended within the turn
+budget; grouped by terminal observation) and ``judge`` (approved by stage J; grouped by purchased ASIN).
+ENV_DEFAULTS are the campaign's: ALFWorld m=2, ScienceWorld m=1 with "Task completed.", WebShop the judge with m=1;
+format-faulted takeovers are admitted everywhere. Override with --env-config (json over ENV_DEFAULTS) or a flag.
 
     python -m miles_agent.r2s.select --env alfworld --fold fold.jsonl --out tau.jsonl
     python -m miles_agent.r2s.select --env webshop --fold fold.jsonl --judge-file judge.jsonl --out tau.jsonl
 
-Rows {state_id, sample, group_size, n_eligible}; summary {n_states, n_selected, coverage, n_takeovers,
-eligible_total, judge_missing, config, SELECT_DONE}, the counts present on an empty fold too. label.py reads
---tau or calls select_tau inline with the same config.
+The summary ends in SELECT_DONE. label.py reads --tau or calls select_tau inline with the same config.
 """
 
 from __future__ import annotations

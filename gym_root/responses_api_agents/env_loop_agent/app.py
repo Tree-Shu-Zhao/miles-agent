@@ -1,49 +1,20 @@
 """Generic Gymnasium episode driver over chat completions with a per-request policy endpoint.
 
-Counterpart of tool_call_agent for reset/step environments
-(resources_servers.gymnasium.GymnasiumServer subclasses, e.g. alfworld_env).
-Where tool_call_agent drives the OpenAI tool-calling protocol, this agent
-drives the Gymnasium protocol:
-
-- POST /reset before the first model call; the opening observation is
-  appended as a ``user`` message. Per-episode identity (``game_file``, ...)
-  rides the /run body (extra="allow") into /reset and /step; the resources
-  server's signed session cookie is the episode handle thereafter.
-- Every assistant message is one action attempt: it goes to POST /step as a
-  single-turn Responses object (output_text + function_call items). Actions
-  travel as tool calls — the dataset row declares the env's action tool
-  (e.g. alfworld's ``act``), the env reads the FIRST tool call, and the step
-  observation returns as that call's ``tool`` reply; extra calls in the same
-  turn are answered "ignored". A turn with no tool call still costs a step
-  (the env counts a format error) and its retry hint returns as a ``user``
-  message, since there is no call id to answer.
-- Optional ``scripted_prefix`` in the /run body: assistant messages (content
-  + tool_calls) replayed through /step BEFORE the first policy call, exactly
-  as if the policy had produced them, so the policy resumes a recorded
-  episode from its mid-trajectory state with the replayed turns in its
-  transcript. Replayed steps count against the env's ``max_episode_steps``
-  but not against the agent's ``max_turns``; they are reported as
-  ``scripted_*`` metrics and never forwarded to the env body. A prefix that
-  ends the episode leaves the policy no turn.
-- Strict Gymnasium endings: ``terminated``/``truncated`` from /step are
-  authoritative. Agent-side max_turns exhaustion and policy HTTP-400
-  (context overflow) count as truncation and POST /close best-effort so the
-  env frees the session (its TTL sweeper is the backstop).
-- Reward is the sum of step rewards; /verify is never called
-  (GymnasiumServer.verify raises NotImplementedError by design).
-- Besides the numeric metrics, the /run response carries ``last_observation``,
-  the observation after the final action (never shown to the policy). It is a
-  string, so the trainer's env_metrics filter ignores it; the R2S takeover
-  stage votes on its fingerprint.
-- It also carries ``messages``, the structured transcript as built here (prompt
-  messages, the reset observation, every assistant message with its tool calls
-  as the engine's parser returned them, replayed scripted turns included, and
-  the tool/user observations) and ``terminated``; the R2S pilot dump keeps the
-  transcript and the takeover stage reads both.
-
-Like tool_call_agent, it honors the per-request ``policy_base_url`` and
-speaks ``POST {base}/chat/completions`` — the only dialect recording proxies
-(Miles' session server) capture.
+The counterpart of tool_call_agent for reset/step environments (GymnasiumServer subclasses, e.g. alfworld_env):
+- POST /reset first; the opening observation is a ``user`` message. Per-episode fields (``game_file``, ...) ride the
+  /run body into /reset and /step; the session cookie is the episode handle.
+- Each assistant message is one action: it goes to /step as a Responses object, the env reads the FIRST tool call,
+  and the observation returns as that call's ``tool`` reply (other calls are answered "ignored"). A turn with no tool
+  call still costs a step, and the env's hint comes back as a ``user`` message.
+- An optional ``scripted_prefix`` replays recorded assistant messages through /step before the first policy call, so
+  the policy resumes mid-episode; they count against ``max_episode_steps`` but not ``max_turns`` (``scripted_*``
+  metrics).
+- /step's ``terminated``/``truncated`` are authoritative; running out of ``max_turns`` or a policy 400 (context
+  overflow) counts as truncation and POSTs /close best-effort. The reward is the sum of step rewards (no /verify).
+- Besides the metrics, /run returns ``last_observation``, ``messages`` (the transcript) and ``terminated``, which the
+  R2S pilot dump and takeover stage read.
+Like tool_call_agent it honors ``policy_base_url`` and speaks ``POST {base}/chat/completions``, the dialect miles'
+session server records.
 """
 
 import time

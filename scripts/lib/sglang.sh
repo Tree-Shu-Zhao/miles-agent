@@ -1,28 +1,17 @@
 #!/bin/bash
-# Shared sglang server start / wait / stop for the jobs that serve a model next to training or a pipeline stage
-# (scripts/teacher_node.sh: the OPD teacher; the R2S pipeline stages) and for a plain
-# machine with two servers: sourced, no scheduler call. Contract with the sourcing script: `add_cleanup <fragment>`
-# (the training entry's EXIT-trap accumulator) takes each server's stop; RUN_TAG names the logs, which go under
-# ${RUNS_DIR:-$MILES_AGENT_RESULTS/runs} suffixed by ${JOB_ID:-$$}; ${SRC_MOUNT:-$REPO} is the repo root
-# (python3 -m miles_agent.launcher).
+# scripts/lib/sglang.sh — start / wait / stop sglang servers beside training or a pipeline stage
+# (scripts/teacher_node.sh, the R2S pipeline), or on a plain machine. Sourced, no scheduler call. The caller provides
+# add_cleanup and RUN_TAG; logs go under ${RUNS_DIR:-$MILES_AGENT_RESULTS/runs}, suffixed ${JOB_ID:-$$};
+# ${SRC_MOUNT:-$REPO} is the repo root.
 #   start_sglang <name> <model_dir> <port> <cuda_ids|all> <dp> [sglang args...]
-#       python3 -m sglang.launch_server on 0.0.0.0:<port>, TP 1 x DP <dp>, in its own process group (setsid: the
-#       stop takes its schedulers and detokenizer with it). <cuda_ids> is the server's CUDA_VISIBLE_DEVICES, `all`
-#       the node's GPUs; a DP wider than those (a GPU-less node included) is refused before the model loads: return
-#       1 after a one-line FATAL, never a wordless exit of a set -e caller. SGLANG_PID_<name> / SGLANG_LOG_<name>
-#       hold the pid and the log (sglang_pid / sglang_log).
+#       sglang on 0.0.0.0:<port>, TP 1 x DP <dp>, in its own process group; a DP wider than the GPUs is refused with a
+#       FATAL line (return 1). SGLANG_PID_<name> / SGLANG_LOG_<name> (sglang_pid / sglang_log) hold its pid and log.
 #   wait_sglang <name> <url> <tries> <sleep_s> [stop_file]
-#       `curl -sf <url>` every <sleep_s>, up to <tries> times; fails at once, with the log's tail, when the server is
-#       gone (the training entry's wait_http_ready over the registry: the teacher node runs before that helper exists,
-#       a plain machine never has it). With <stop_file> (the preempt sentinel) every poll checks it first: present,
-#       the wait ends with return 2 and no tail, the caller's stop (the R2S pipeline requeues), not a failure.
-#   stop_sglang <name>              TERM the process group, 30 s, then KILL
-#   free_port <preferred> [span=20]  prints the first port from <preferred> that binds on 0.0.0.0 (a probe socket,
-#       closed at once), return 1 when none of the <span> does: a port a leftover server holds (an earlier job's
-#       process outside this job's cleanup) moves a server up instead of failing its boot with "address already in use"
-#   serve_template <model_dir> <out>
-#       writes the model family's fixed chat template with thinking defaulted off and prints its tool-call parser
-#       (launcher.write_serve_template): the servers that render and parse as the training engines do.
+#       poll <url>; fail with the log's tail when the server dies; return 2 once <stop_file> exists
+#   stop_sglang <name>                TERM the process group, 30 s, then KILL
+#   free_port <preferred> [span=20]   print the first free port from <preferred>; return 1 when there is none
+#   serve_template <model_dir> <out>  write the family's fixed chat template (thinking off by default) and print its
+#                                     tool-call parser
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 
 sglang_pid() { local v=SGLANG_PID_$1; printf '%s' "${!v:-}"; }

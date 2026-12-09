@@ -1,22 +1,13 @@
 """A model's own tool-call markup, rendered by its chat template.
 
-How a model writes a tool call (hermes JSON for Qwen2.5 / Qwen3, the XML of
-Qwen3.5, ...) is a property of the model: its chat template renders the markup
-and sglang's tool-call parser reads it back. A prompt that demonstrates a call
-must show exactly that markup, so the recipes' prepare_data.py ask the policy
-model's template for it instead of spelling it out, and nothing else in the
-repo depends on a markup: envs, agents and rewards see structured calls only.
+How a model writes a tool call (hermes JSON for Qwen2.5 / Qwen3, XML for Qwen3.5, ...) is a property of its chat
+template, so prepare_data.py asks the policy model's template for it instead of spelling it out; envs, agents and
+rewards see structured calls only. The same render-twice-and-diff gives the token facts training needs without
+naming a token: marker_token_id (OPD turn segmentation), generation_prompt_ids and user_message_ids (the R2S label
+splice). tito_render_chat renders as the training engines do, through miles' fixed TITO template.
 
-The same render-twice-and-diff yields the token-space facts a training stage
-needs without naming a token: the id that opens a call (marker_token_id, the
-OPD hook's turn segmentation) and the ids of the generation prompt and of a
-user message (generation_prompt_ids, user_message_ids: where the R2S label
-stage splices its hint into a prompt's tokens). tito_render_chat renders as the
-training engines do, through miles' fixed template of the TITO family.
-
-Runs under the bare container python3 (prepare_data.py); transformers and
-miles come from the miles image, and tests pass their own renderer and
-tokenizer.
+Runs under the bare container python3; transformers and miles come from the image, and tests pass their own
+renderer and tokenizer.
 """
 
 import json

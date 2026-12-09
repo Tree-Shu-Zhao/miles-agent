@@ -1,55 +1,32 @@
 #!/bin/bash
 # scripts/harbor_trial_server.sh — the Harbor trial server of a run's rollouts (miles_harbor.trial_server): each POST
-# /run is one Harbor trial of the row's task, its agent pointed at the rollout's session server, its reward the answer;
-# what AGENT_SERVER_URL points at for the coding / terminal recipes (miles_agent.agent_bridge is the client). It announces
-# itself on stdout and stays in the foreground:
-#   HARBOR_TRIAL_SERVER_CONFIG <json>      the config it serves (task_names counted; not with --config)
+# /run is one Harbor trial of the row's task, its agent pointed at the rollout's session server, its reward the
+# answer. AGENT_SERVER_URL points at it for the coding / terminal recipes. It prints
+#   HARBOR_TRIAL_SERVER_CONFIG <json>      (not with --config)
 #   HARBOR_TRIAL_SERVER_UP url=http://<host>:<port> <the /health answer> <the server's TRIAL_SERVER_TASKS line>
-# then TERM / INT stop the server and exit 0; a server that exits by itself ends the script with its code (a FATAL
-# when it is not 0).
+# and stays in the foreground: TERM / INT stop it (exit 0); a server that exits on its own ends the script with its
+# code.
 #
 #   scripts/harbor_trial_server.sh [--dry-run] --host <ip> --port <port> --config <server.yaml> [--selftest <n>]
-#       serve the config as it is (a job launcher's call: TRIAL_SERVER_VENV=<venv> and TRIAL_SERVER_MODULE=<module>
-#       in its environment pick the interpreter and the module; the flags come in any order)
+#       serve a ready config (TRIAL_SERVER_VENV / TRIAL_SERVER_MODULE pick the interpreter and the module)
 #   scripts/harbor_trial_server.sh [--dry-run] --host <ip> --port <port> [--provider <yaml>] <data files...>
-#       build the config from the knobs below and serve it: the tasks are the data rows' metadata.instance_id (JSONL
-#       rows; a line that is no JSON object — an old-format list of names, one per line — is a FATAL, as is a file
-#       without rows)
-#   --selftest <n>   after the up line, <n> /run requests at once (their tasks the config's task_names in turn), their
-#                    model a scripted endpoint on <host> whose every reply is one bash tool call of the submit command:
-#                    the sandboxes, the harness's install, the agent's route to its endpoint, one command, the verifier
-#                    and the teardown, without a GPU (not a closed port: a trial whose model call failed has no reward,
-#                    and the server answers it 500). A HARBOR_SELFTEST_ANSWER line per answer, then
-#                    HARBOR_SELFTEST_PASS (every answer a reward, its agent having asked the model; exit 0) or
-#                    HARBOR_SELFTEST_FAIL (a FATAL, exit 1); the server is stopped either way
-#   --dry-run        print HARBOR_TRIAL_SERVER_CONFIG (the config it would write) and `DRY_RUN trial_server: <argv>`,
-#                    exit 0: nothing started, nothing written (a missing file is a WARN)
-#   -h / --help      this text
-# Knobs (scripts/lib/common.sh loads local.env first; the environment wins)
-#   HARBOR_DATASET                  required without --config: a Harbor dataset, <name>@<version> (the registry),
-#                                   <org>/<name>[@<ref>] (the Hub) or /a/dir of task dirs
-#   HARBOR_ENVIRONMENT_IMPORT_PATH  the sandbox backend, Harbor's environment.import_path: empty = Harbor's docker
-#                                   environment; a sandbox backend's <module>:<Class> is passed through as it is
-#   HARBOR_PROVIDER                 a sandbox backend's provider yaml (--provider <yaml> wins): with it the backend's
-#                                   kwargs are {sandbox_provider, layer_cache} (HARBOR_LAYER_CACHE, default 1); under
-#                                   Harbor's docker environment a provider is a WARN, not used
-#   HARBOR_ENVIRONMENT_KWARGS       the backend's kwargs without a provider, a JSON object ({})
-#   HARBOR_HARNESS                  mini-swe-agent (HARBOR_AGENT: the old name); HARBOR_AGENT_KWARGS its kwargs (JSON)
+#       build the config from the knobs below; the tasks are the rows' metadata.instance_id
+#   --selftest <n>   after the up line, <n> /run requests against a scripted model that submits at once (a GPU-free
+#                    end-to-end check): HARBOR_SELFTEST_PASS (exit 0) or HARBOR_SELFTEST_FAIL (FATAL, exit 1)
+#   --dry-run        print HARBOR_TRIAL_SERVER_CONFIG and `DRY_RUN trial_server: <argv>`, exit 0
+# Knobs (environment, then local.env)
+#   HARBOR_DATASET                  required without --config: <name>@<version>, <org>/<name>[@<ref>] or a dir
+#   HARBOR_ENVIRONMENT_IMPORT_PATH  the sandbox backend (empty = Harbor's docker environment); HARBOR_PROVIDER its
+#                                   provider yaml (--provider wins), HARBOR_LAYER_CACHE (1), HARBOR_ENVIRONMENT_KWARGS
+#   HARBOR_HARNESS                  mini-swe-agent (old name HARBOR_AGENT); HARBOR_AGENT_KWARGS (JSON)
 #   HARBOR_MAX_CONCURRENT           128 trials at once
-#   HARBOR_AGENT_NETWORK            endpoint: the agent reaches its model endpoint alone; task: the task's own network
-#   HARBOR_AGENT_TIMEOUT_S          the agent's run (default the task's own); HARBOR_TRIAL_TIMEOUT_S a trial's (7200)
+#   HARBOR_AGENT_NETWORK            endpoint (the model endpoint only) | task (the task's own network)
+#   HARBOR_AGENT_TIMEOUT_S          the agent's run (default the task's); HARBOR_TRIAL_TIMEOUT_S a trial's (7200)
 #   HARBOR_KEEP_TRIALS              1 = keep every trial's directory
 #   HARBOR_REWARD_REQUIRES_SUBMIT   1 = a run that did not submit scores 0, its tests not run
-#   HARBOR_RECORDS                  each trial's record, a JSON line ($MILES_AGENT_RESULTS/<RUN_TAG>/harbor_trials.jsonl)
-#   HARBOR_WORK_DIR                 the server's dir: home/ (Harbor's caches), tasks/ (downloads), trials/, its config
-#                                   and log ($MILES_AGENT_RESULTS/<RUN_TAG>/trial_server; RUN_TAG defaults to harbor)
-#   HARBOR_PYTHON                   the interpreter with harbor and miles_harbor installed (default $PYTHON);
-#                                   TRIAL_SERVER_VENV=<venv> wins (its bin/python)
-#   TRIAL_SERVER_MODULE             miles_harbor.trial_server
-#   HARBOR_PACK_ROOT                where the harness packs are (read by miles_harbor.harnesses in the server itself);
-#                                   default $HOME/.cache/miles-harness of the account's HOME, resolved and exported here
-#                                   before the server gets $HARBOR_WORK_DIR/home as its HOME
-#   CURL                            the tool override (scripts/lib/common.sh)
+#   HARBOR_RECORDS                  per-trial JSON lines ($MILES_AGENT_RESULTS/<RUN_TAG>/harbor_trials.jsonl)
+#   HARBOR_WORK_DIR                 default $MILES_AGENT_RESULTS/<RUN_TAG>/trial_server (RUN_TAG default harbor)
+#   HARBOR_PYTHON (TRIAL_SERVER_VENV wins), HARBOR_PACK_ROOT (default $HOME/.cache/miles-harness), CURL
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

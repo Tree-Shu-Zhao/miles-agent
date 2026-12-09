@@ -1,61 +1,30 @@
 #!/bin/bash
-# scripts/lib/gym_ladder.sh — the recipe ladder: the ONE place that knows the per-recipe bits of a run (sourced after
-# scripts/lib/common.sh; functions only until recipe_vars runs; no scheduler call, no site path). Everything
-# recipe-specific is a variable or a function chosen by recipe_vars; the generic steps of an entry (data prep, the venv
-# probe, the pre-ray / pre-gym services, the gym start, the driver line) only consume them. Adding a recipe = one arm.
+# scripts/lib/gym_ladder.sh — the recipe ladder: the one place that knows a run's per-recipe bits (sourced after
+# scripts/lib/common.sh; no scheduler call, no site path). recipe_vars picks the variables and functions below; the
+# generic steps of an entry only consume them. Adding a recipe = one arm.
 #
-# recipe_vars <recipe>        alfworld | scienceworld | webshop | search_r1 | tmax (anything else is a FATAL); needs
-#                             run_dirs <tag> first (RUN_DATA_DIR). Sets
-#   POLICY_MODEL POLICY_HF TORCH_DIST_DIR   Qwen3.5-4B under $MILES_AGENT_MODELS (POLICY_HF overrides the dir; its
-#                             config.json must exist: a FATAL, a WARN under --dry-run); $MILES_TORCH_DIST_DIR
-#   PROMPT_DATA / EVAL_DATA   the miles rows (built + validated by RECIPE_PREPARE_DATA) under $RUN_DATA_DIR
-#                             (search_r1: under $MILES_AGENT_DATA; tmax: PROMPT_DATA must be preset, no EVAL_DATA)
-#   GYMCFG                    the nemo-gym config under gym_root/resources_servers/<env>/configs/ (tmax: none)
-#   AGENT_PORT_OVERRIDE       pins the agent server to :$NEMO_GYM_PORT (8200)
-#   GYM_EXTRA_OVERRIDES       further +key=value gym CLI overrides (a string, word-split on purpose; values carry no
-#                             spaces): scienceworld's jar / JDK / workers, webshop's engine URL / rendering / feedback,
-#                             search_r1's retriever_base_url=$RETRIEVER_URL (the config file is never edited)
-#   DRIVER_DATA_ARGS          `--prompt-data P --eval-data E` (tmax: `--prompt-data P`)
-#   RECIPE_RUN_ARGS           tmax only: `--run-tag --eval-prompt-data --agent-server-url --session-server-external-host`
-#                             (TOPOLOGY=fully_async: `--train-nodes --rollout-nodes` too)
-#   RECIPE_PREPARE_DATA       function: build + validate the data files
-#   RECIPE_PROBE              function: import-probe the prebuilt gym venvs it will start (`:` without GYM_VENV_ROOT)
-#   RECIPE_PRE_RAY            function: services needed before ray comes up (search_r1: the retriever probe)
-#   RECIPE_PRE_GYM            function: services the gym servers dial (webshop: the engine; search_r1: the data
-#                             links; scienceworld: the jar + JDK the worker JVMs run on)
-#   and the environment knobs, new name first, then the old alias, then the default:
-#   ALFWORLD_DATA             $MILES_AGENT_DATA/alfworld (exported: the alfworld_env server resolves game files under it)
-#   SCIENCEWORLD_JAR          SCIW_JAR, then $MILES_AGENT_DATA/scienceworld/scienceworld.jar when that file exists,
-#                             else "" = the scienceworld wheel's bundled jar
-#   SCIENCEWORLD_JAVA_HOME    SCIW_JAVA_HOME, JAVA_HOME, then $TOOLS_DIR/jdk-17 when TOOLS_DIR is set and that dir
-#                             exists, else "" = the java on PATH (scripts/lib/common.sh scienceworld_java_home: the
-#                             one order, shared with scripts/fetch_data.sh and scripts/build_gym_venvs.sh)
-#   SCIENCEWORLD_ENV_WORKERS  SCIW_ENV_WORKERS, then 128 (worker JVMs = concurrent episodes)
-#   WEBSHOP_HOME              $MILES_AGENT_DATA/webshop, then env_servers/webshop/defaults.sh derives the rest
-#                             (WEBSHOP_SERVER_PORT 6200 and every other WEBSHOP_* knob stay overridable there)
-#   WIKI_SEARCH_DATA          $MILES_AGENT_DATA/wiki_search (scripts/fetch_data.sh search_r1 writes it)
-#   RETRIEVER_URL             search_r1: required, the external retriever (http://<host>:<port>)
-#   AGENT_SERVER_URL              tmax: required, the external agent server (the run starts no gym)
-# prepare_data_<env>          the data builders (DRY_RUN prints `DRY_RUN prepare: <argv>`)
-# venv_probe_gate             GYM_VENV_PROBE_OK after RECIPE_PROBE + the relay probe under $GYM_VENV_ROOT/gym_venvs/;
-#                             `GYM_VENV_PROBE_OK mode=uv_run` without a root (nothing to probe: `uv run` resolves),
-#                             `GYM_VENV_PROBE_OK mode=no_gym` for a recipe that starts no gym (tmax)
-# gym_argv / gym_env / gym_cwd
-#                             the gym start, one argv element / KEY=VALUE per line, from $REPO/3rdparty/Gym: with
-#                             GYM_VENV_ROOT `$GYM_VENV_ROOT/gym_main_venv/bin/gym` + the three prebuilt-venv flags +
-#                             UV_OFFLINE=1, else `$UV_BIN run gym`; both with head 127.0.0.1:8100, the agent on
-#                             :$NEMO_GYM_PORT, siblings 8300-8999
-# render_env_yaml             gym_root/env.yaml and 3rdparty/Gym/env.yaml from env.yaml.example with a dummy
-#                             endpoint (every /run carries its own policy_base_url); skipped under --dry-run
-# gym_start_and_wait          the background start (log $RUNS_DIR/<RUN_TAG>_gym_<JOB_ID>.log, GYM_PID = the gym
-#                             process itself, killed by the cleanup trap), the /readyz + /openapi.json gate (84 x 5 s),
-#                             `GYM_UP agent=http://127.0.0.1:$NEMO_GYM_PORT`, export AGENT_SERVER_URL; under --dry-run
-#                             `DRY_RUN gym: <argv>`, `DRY_RUN env: KEY=VALUE` lines and `DRY_RUN cwd: <dir>` only
-# pre_ray_search_r1           the retriever probe against $RETRIEVER_URL/retrieve, RETRIEVER_BRIDGE_OK
-# pre_gym_webshop             the engine server, its boot gate, the protocol and goal-set gates, WEBSHOP_ENGINE_UP
-# pre_gym_scienceworld        the jar / JDK checks, JAVA_HOME + PATH for the worker JVMs, SCIW_RUNTIME
-# pre_gym_search_r1           links $WIKI_SEARCH_DATA/{train,validation}.jsonl into the wiki_search data dir
-# Under the argv-only dry run (DRY_RUN=1) every function prints its argv and starts nothing; existence checks are WARNs.
+# recipe_vars <recipe>        alfworld | scienceworld | webshop | search_r1 | tmax; needs run_dirs <tag> first. Sets
+#   POLICY_MODEL POLICY_HF TORCH_DIST_DIR    the policy (Qwen3.5-4B under $MILES_AGENT_MODELS)
+#   PROMPT_DATA EVAL_DATA DRIVER_DATA_ARGS   the miles rows and their driver flags (tmax: PROMPT_DATA preset, no eval)
+#   GYMCFG AGENT_PORT_OVERRIDE GYM_EXTRA_OVERRIDES   the gym config, the agent port, extra +key=value overrides
+#   RECIPE_RUN_ARGS           tmax only: its extra driver flags
+#   RECIPE_PREPARE_DATA RECIPE_PROBE RECIPE_PRE_RAY RECIPE_PRE_GYM   the recipe's hooks: data prep, the venv import
+#                             probe, the services before ray, the services before the gym
+#   and the knobs (new name, old alias, default): ALFWORLD_DATA, SCIENCEWORLD_JAR (SCIW_JAR), SCIENCEWORLD_JAVA_HOME
+#   (common.sh scienceworld_java_home), SCIENCEWORLD_ENV_WORKERS (SCIW_ENV_WORKERS, 128), WEBSHOP_HOME
+#   ($MILES_AGENT_DATA/webshop), WIKI_SEARCH_DATA, RETRIEVER_URL (search_r1: required), AGENT_SERVER_URL (tmax:
+#   required; the run starts no gym)
+# prepare_data_<env>          the data builders
+# venv_probe_gate             GYM_VENV_PROBE_OK (mode=uv_run without GYM_VENV_ROOT, mode=no_gym for tmax)
+# gym_argv / gym_env / gym_cwd   the gym start: the prebuilt venvs under GYM_VENV_ROOT, else `$UV_BIN run gym`
+# render_env_yaml             gym_root/env.yaml and 3rdparty/Gym/env.yaml from env.yaml.example (a dummy endpoint)
+# gym_start_and_wait          start the gym in the background, wait until it is ready, print `GYM_UP agent=...`,
+#                             export AGENT_SERVER_URL
+# pre_ray_search_r1           the retriever probe (RETRIEVER_BRIDGE_OK)
+# pre_gym_webshop             the engine server and its gates (WEBSHOP_ENGINE_UP)
+# pre_gym_scienceworld        the jar / JDK checks and JAVA_HOME for the worker JVMs (SCIW_RUNTIME)
+# pre_gym_search_r1           link the wiki_search train / validation data
+# Under DRY_RUN=1 every function prints its argv and starts nothing; existence checks are WARNs.
 
 # the argv, or its DRY_RUN line under the argv-only depth
 run_or_dry() {  # <label> <argv...>

@@ -1,30 +1,15 @@
 #!/bin/bash
 # scripts/lib/ray.sh — the external ray cluster of a run (sourced after scripts/lib/common.sh; no scheduler call).
-# Always external: miles' non-external preamble runs `ray stop --force; pkill -9 ray`, which would kill the gym
-# servers' private ray cluster, and the head must start BEFORE gym: whoever starts first wins the default dashboard
-# port 8265, and miles' execute_train hardcodes `ray job submit --address http://127.0.0.1:8265` — if gym's private
-# ray won that race, training would silently be submitted to a cluster without the GPUs of a multi-node topology.
-# The PMI / PMIX / MPI / OMPI families and the scheduler's own variables are unset around every `ray start` (they
-# confuse ray; every value the run needs is already expanded by then; OpenMPI / PMIx variables exist on bare
-# machines too).
-#   ray_head <ip> <gpus>            `ray start --head` on <ip>:6379 with <gpus> GPUs, dashboard on all interfaces
-#                                   (it registers <ip>:8265 with the GCS, which miles' worker manager — an actor on
-#                                   any node — reads for list_nodes(); loopback still serves `ray job submit`);
-#                                   exports MASTER_ADDR=<ip> and MILES_SCRIPT_EXTERNAL_RAY=1; hard gate on
-#                                   http://127.0.0.1:8265/api/version (12 x 5 s, FATAL: our dashboard must own
-#                                   8265); registers `ray stop --force` with the cleanup trap as soon as the start
-#                                   returns 0, before that gate (a head that fails the gate is stopped too; a plain
-#                                   machine must not keep a headless ray; harmless in a container that ends with
-#                                   the step)
-#   ray_running                     `ray status` answers: a ray cluster is already up on this machine
+# Always external (miles' own ray start kills every ray, the gym's included), and the head starts before the gym:
+# miles submits to http://127.0.0.1:8265, so our head must own the dashboard port. The PMI / MPI families and the
+# scheduler's variables are unset around every `ray start`.
+#   ray_head <ip> <gpus>            `ray start --head` on <ip>:6379; exports MASTER_ADDR, MILES_SCRIPT_EXTERNAL_RAY=1;
+#                                   FATAL unless our dashboard answers on 8265; `ray stop --force` goes to the cleanup
+#   ray_running                     a ray cluster is already up on this machine
 #   ray_worker_join <head_ip> <own_ip> <gpus> <node_rank>
-#                                   join <head_ip>:6379 (60 tries x 10 s; FATAL when $SYNC_DIR/ENDED is up before
-#                                   the join), RAY_WORKER_JOINED node_rank= ip=, idle until $SYNC_DIR/ENDED or the
-#                                   raylet is gone, `ray stop`, FATAL when ENDED is still missing (the worker died
-#                                   before the driver finished), RAY_WORKER_DONE node_rank=; the caller exits 0
-#   ray_wait_gpus <expected> <gcs>  wait up to 900 s until ray.cluster_resources()["GPU"] >= <expected> through
-#                                   $PYTHON (the ray package), FATAL after 15 min; the caller computes <expected>
-#                                   (nodes x GPUs per node, the teacher node of a *_teacher topology excluded)
+#                                   join the head (RAY_WORKER_JOINED), idle until $SYNC_DIR/ENDED, stop
+#                                   (RAY_WORKER_DONE); FATAL when the worker dies before ENDED
+#   ray_wait_gpus <expected> <gcs>  wait up to 15 min until the cluster has <expected> GPUs
 
 ray_head() {  # <ip> <gpus>
   local ip=$1 gpus=$2 dash_ok

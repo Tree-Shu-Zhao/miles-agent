@@ -1,56 +1,36 @@
 #!/bin/bash
-# scripts/run_local.sh — the entry of a training run: one machine, or the head and the other nodes of a multi-node
-# run, on a plain box, in a container, or under a job wrapper that exports Contract A (docs/cluster.md). The body is
-# the generic half of the old job wrapper; the wrapper half (hardware env, a stale-port sweep,
-# a site's bridges and secrets) stays with the wrapper, which ends in `exec bash scripts/run_local.sh`.
+# scripts/run_local.sh — the entry of a training run: one machine, or every node of a multi-node run, on a plain box,
+# in a container, or under a job wrapper that exports Contract A (docs/cluster.md) and ends in
+# `exec bash scripts/run_local.sh`.
 #
 #   scripts/run_local.sh [--dry-run[=driver]] [--recipe R] [--run-tag T] [--topology X] [--mode M] [--num-nodes N]
 #                        [--] [driver args...]
 #     --recipe R        alfworld | scienceworld | webshop | search_r1 | tmax (env RECIPE); required
-#     --run-tag T       the run's name (env RUN_TAG): checkpoints under $MILES_AGENT_RESULTS/T/, its data under
-#                       $MILES_AGENT_DATA/runs/T/, the stop sentinel $MILES_AGENT_RESULTS/T/stop; required
+#     --run-tag T       the run's name (env RUN_TAG): $MILES_AGENT_RESULTS/T/ and $MILES_AGENT_DATA/runs/T/; required
 #     --topology X      colocated_1n (default) | async_3n | fully_async_3n | async_4n_teacher | async_2n_teacher |
 #                       fully_async (tmax: TRAIN_NODES + ROLLOUT_NODES) (env TOPOLOGY); NNODES must match it
 #     --mode M          normal (default) | debug_rollout_only | r2s_pipeline (env MODE)
-#     --num-nodes N     the node count of the run (env NNODES, default 1); every node runs this script with its own
-#                       NODE_RANK (0 = the head), the same HEAD_IP and RUN_TAG, and a SYNC_DIR they all see
-#     -- args           appended to EXTRA_ARGS: the recipe driver's own flags (word-split, as EXTRA_ARGS is)
-#     --dry-run         print every command the run would start (`DRY_RUN prepare:`, `probe:`, `ray_head:`, `gym:`,
-#                       `env:`, `driver:` lines) and exit 0: no process started, no directory or file created
-#     --dry-run=driver  bring the services up for real (data prep, the venv probe, the pre-ray services, the ray
-#                       head, the pre-gym services, the gym: GYM_UP, the teacher gate), print `DRY_RUN driver:` with
-#                       the driver's argv instead of starting it, and exit 0 through the cleanup (gym killed, ray
-#                       stopped, $SYNC_DIR/ENDED raised for the workers): no RUN_INNER_PASS
-#   Every flag has its environment name (the flag wins); local.env (scripts/lib/common.sh) sits below the environment.
-#
-# Knobs (all optional; scripts/lib/common.sh and scripts/lib/gym_ladder.sh document the rest)
-#   NODE_RANK NNODES HEAD_IP NODE_IP  the node's place in the run (default 0 / 1 / this node / getent, hostname -I)
-#   GPUS_PER_NODE                     else the CUDA_VISIBLE_DEVICES count, else `nvidia-smi -L`; 0 is a FATAL (not
-#                                     under --dry-run)
+#     --num-nodes N     env NNODES (default 1); every node runs this script with its own NODE_RANK (0 = the head), the
+#                       same HEAD_IP and RUN_TAG, and a SYNC_DIR they all see
+#     -- args           appended to EXTRA_ARGS (the recipe driver's own flags)
+#     --dry-run         print every command the run would start and exit 0: nothing started or created
+#     --dry-run=driver  bring the services up for real, print `DRY_RUN driver:` instead of starting the driver, clean
+#                       up and exit 0 (no RUN_INNER_PASS)
+#   Flags win over their environment names, which win over local.env.
+# Knobs (scripts/lib/common.sh and scripts/lib/gym_ladder.sh document the rest)
+#   NODE_RANK NNODES HEAD_IP NODE_IP GPUS_PER_NODE   the node's place and GPU count (measured when unset)
 #   POLICY_MODEL POLICY_HF            the policy (Qwen3.5-4B under $MILES_AGENT_MODELS)
-#   TEACHER_MODEL / TEACHER_HF / TEACHER_URL   the OPD teacher of a *_teacher topology: the LAST node serves it
-#                                     (scripts/teacher_node.sh) unless TEACHER_URL names a serving one (one node fewer)
-#   AGENT_SERVER_URL                      preset = external agent server(s), a comma list; this run starts no gym (tmax: required)
-#   RETRIEVER_URL                     search_r1: the external retriever (a job wrapper's bridge sets it)
-#   GYM_VENV_ROOT                     prebuilt gym venvs (scripts/build_gym_venvs.sh); unset = `uv run` from 3rdparty/Gym
-#   RUN_SCRIPT                        the driver under recipes/<recipe>/ (default run.py; eval_full.py, opd.py)
-#   EXTRA_ARGS                        more driver flags; MODE=debug_rollout_only adds --mode debug_rollout_only
-#   WANDB_ENABLE                      0 keeps WANDB_API_KEY out of the driver's environment (default 1)
-#   SYNC_DIR PREEMPT_SENTINEL         a job wrapper's; defaults under $MILES_AGENT_RESULTS/<tag>/ (common.sh run_dirs)
-#   MILES_ROOT                        where `import miles` must resolve from (the pin check)
-#   CONTRACT_VERSION                  set by a job wrapper (1); unset = local mode
-# Steps on the head (rank 0): the recipe ladder -> the miles pin check -> the fixed-port pre-check (a holder is
-# named, never killed) -> data prep -> the venv probe -> pre-ray services -> the external ray head (a running one is
-# reused) -> the GPU wait (multi-node) -> pre-gym services -> the gym (GYM_UP) -> [MODE=r2s_pipeline:
-# scripts/r2s_pipeline.sh, then RUN_INNER_PASS] -> the teacher gate -> the driver (--num-nodes <ray nodes>
-# --num-gpus-per-node <gpus> ... --save-trigger-sentinel <sentinel>.save) -> RUN_INNER_PASS, or RUN_INNER_PREEMPT_STOP
-# rc= durable= when the sentinel was raised meanwhile (raised before the driver: "PREEMPT before launch", exit 0).
-# A raised sentinel makes this script touch <sentinel>.save, which miles checks at each train step: it saves that
-# step and removes the file. The script then writes <sentinel>.done ({"rollout_id": N} from the checkpoint tracker)
-# and stops the driver (rc 0); a driver that leaves before the save writes no .done. The other ranks are ray workers
-# (RAY_WORKER_JOINED / RAY_WORKER_DONE, idle until $SYNC_DIR/ENDED) or the teacher node. TERM / USR1 raise the
-# sentinel instead of killing the run. To stop a run: touch its sentinel (the driver saves first); remove it, then
-# rerun the same tag to resume from that save.
+#   TEACHER_MODEL TEACHER_HF TEACHER_URL   the OPD teacher of a *_teacher topology (the last node serves it unless
+#                                     TEACHER_URL names a serving one)
+#   AGENT_SERVER_URL                  external agent server(s), a comma list: no gym is started (tmax: required)
+#   RETRIEVER_URL                     search_r1: the external retriever
+#   GYM_VENV_ROOT                     prebuilt gym venvs; unset = `uv run` from 3rdparty/Gym
+#   RUN_SCRIPT                        the driver under recipes/<recipe>/ (default run.py)
+#   EXTRA_ARGS, WANDB_ENABLE (0 = no WANDB_API_KEY), SYNC_DIR, PREEMPT_SENTINEL, MILES_ROOT, CONTRACT_VERSION
+# The head brings up the services (data prep, ray, the gym: GYM_UP, the teacher gate), then runs the driver and ends
+# with RUN_INNER_PASS; the other nodes are ray workers or the teacher. To stop a run, touch its PREEMPT_SENTINEL (TERM
+# and USR1 do the same): the driver saves the step, <sentinel>.done is written and the run stops
+# (RUN_INNER_PREEMPT_STOP). Remove the sentinel and rerun the same tag to resume from that save.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

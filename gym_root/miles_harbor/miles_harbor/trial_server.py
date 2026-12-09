@@ -1,51 +1,25 @@
-"""Harbor trials for miles' rollouts: POST /run runs one trial of a task, its agent pointed at the rollout's
-session server, and answers the trial's reward (miles_agent.agent_bridge's /run protocol; no NeMo Gym involved).
+"""Harbor trials for miles' rollouts: POST /run runs one trial of a task and answers the trial's reward.
 
     python -m miles_harbor.trial_server --config <server.yaml> --host <ip> --port <port>
 
-miles_agent.agent_bridge is the client (AGENT_SERVER_URL): its /run body carries the row's metadata (``instance_id``:
-the task, ``max_episode_steps``: the agent's turns), ``policy_base_url`` (the session's /v1, where every model
-call of the agent is recorded) and ``responses_create_params`` (``max_output_tokens``: each reply's tokens; the
-session server fills the sampling it leaves unset). Every top-level number of the answer reaches wandb as an
-``env/*`` metric.
+The client is miles_agent.agent_bridge (AGENT_SERVER_URL). Its /run body carries the row's metadata (``instance_id``,
+``max_episode_steps``), ``policy_base_url`` (the session server's /v1, where the agent's model calls are recorded) and
+``responses_create_params``; every top-level number of the answer becomes an ``env/*`` metric. The trial is Harbor's
+own (environment, a harness of miles_harbor.harnesses, verifier, timeouts); the dataset is fetched once at start, and
+a task the backend cannot run stops the server (unrunnable_tasks).
+- ``reward`` is the verifier's. A run that ended without submitting counts as ``agent_error`` and keeps its graded
+  reward; with ``reward_requires_submit`` (TMax's rule) it scores 0 and its tests are not run. Tests that ran but did
+  not grade score 0 (``verifier_failed``).
+- A trial left without a reward otherwise (environment, install or upload failure, the agent's run raised,
+  ``trial_timeout_s``) answers 500: agent_bridge reports ``run_transport_failed`` and the DAPO filter drops the group.
+- POST /abort answers every /run in flight ``aborted`` and cancels their trials.
 
-The trial is Harbor's own (Trial.create, trial.run): the task's environment (the sandbox backend below), its agent (a
-harness of miles_harbor.harnesses, from its pack), its verifier and its timeouts; the dataset is resolved and
-downloaded once, at start, and a task whose sandbox the backend says cannot start (a sandbox backend: its image is
-not in its image store) stops the server there (the backend's unrunnable_tasks). What the answer says:
-- ``reward``: the verifier's (its ``reward`` key, else its one value). An agent that crashed, ran out of turns
-  or of time is graded as Harbor grades it (it verifies after an agent timeout too) and counts as an
-  ``agent_error`` (exit != submitted is reported as ``agent_error`` in env_metrics), its reward still in its
-  group's baseline. With ``reward_requires_submit`` (TMax's rule) a run that did not submit scores 0 and its
-  tests are not run (the verifier is skipped as the agent's run ends, once its log says how it ended);
-- tests that ran and did not grade (they outran the verifier's timeout, wrote no reward file, an empty or an unreadable
-  one) score 0, as a failing test does (``verifier_failed``): what the agent left behind is what they ran on;
-- a trial without a reward otherwise (its environment, the agent's install or the tests' upload failed; the agent's
-  run raised, e.g. its model server failed it; it outran ``trial_timeout_s``) answers 500: agent_bridge reports
-  ``run_transport_failed`` and the DAPO filter drops the group rather than train on a made-up reward;
-- POST /abort (agent_bridge.abort: DAPO has the groups it needs) answers every /run in flight ``aborted`` at once
-  (the trainer discards those samples) and cancels their trials, whose sandboxes Harbor still stops.
-
-The sandbox backend is Harbor's ``environment.import_path``: ``environment_import_path`` in the config, else
-HARBOR_ENVIRONMENT_IMPORT_PATH, else Harbor's own default environment (docker), with ``environment_kwargs`` as its
-kwargs. The backend's module may define the hooks Backend lists (looked up by name when called): a sandbox backend
-may define them all; Harbor's docker environment needs none.
-
-The agent's network while it runs (``agent_network``): by default its model endpoint alone, policy_base_url's
-address and port as the backend enforces it (a sandbox backend's allowlist: egress off, that one port forwarded;
-no DNS, no internet to look an answer up on; Harbor's docker environment: the task's own policy, the hooks being
-no-ops), whatever the task's [agent] allows, and none at all for a harness that calls the model from beside the
-sandbox (its Endpoint's ``in_sandbox``: vanillux); ``task``: the task's own policy. The environment's setup (the
-harness's install) and the verifier keep the task's network either way.
-
-The reward is the tests' alone: /logs/verifier is the trial's verifier dir, which the agent may write while it runs,
-and a reward file there (Harbor reads reward.json before reward.txt) is deleted as the verifier starts. A process the
-agent left running could still write one while the tests run, as under Harbor's docker environment.
-
-Each trial's record (task, reward, how it ended, its phases' seconds) is a line of ``records``; its directory
-(Harbor's logs, the trajectory) is deleted after it unless ``keep_trials``. The log has a ``TRIAL <trial> <event>
-<seconds>`` line as each trial reaches an event of its lifecycle (Harbor's TrialEvent: start, environment-start,
-agent-start, agent-end, verification-start, end, cancel), its seconds since its start.
+The sandbox backend is ``environment_import_path`` (else HARBOR_ENVIRONMENT_IMPORT_PATH, else Harbor's docker) with
+``environment_kwargs``; its module may define the hooks Backend lists. The agent's network (``agent_network``) is by
+default its model endpoint alone (none for a harness beside the sandbox, e.g. vanillux), or ``task``: the task's own;
+setup and verifier keep the task's network. A reward file the agent left in /logs/verifier is deleted as the
+verifier starts. Each trial's record is a line of ``records``; its directory is deleted unless ``keep_trials``; the
+log has a ``TRIAL <trial> <event> <seconds>`` line per lifecycle event.
 """
 
 import argparse
@@ -94,7 +68,7 @@ VERIFIER_FAILURES = {
     "VerifierOutputParseError",
 }
 # the harnesses' names (Outcome.exit_status) for a run that ended at a limit, as the answer's exit_* metrics count them
-EXITS = {"LimitsExceeded": "limit", "step_limit": "limit", "context": "context", "no_tool_call": "no_tool_call"}
+EXITS = {"LimitsExceeded": "limit", "step_limit": "limit", "context": "context", "command_timeout": "command_timeout"}
 # task dirs read at once at start (local_named_tasks): each read waits on the dataset's
 # filesystem (a networked one: about a millisecond an open), little on the interpreter
 LOAD_THREADS = 32
@@ -316,7 +290,7 @@ def trial_reward(result: Any) -> float | None:
     return float(next(iter(rewards.values()))) if len(rewards) == 1 else None
 
 
-EXIT_NAMES = ("submitted", "limit", "context", "no_tool_call", "timeout", "error")
+EXIT_NAMES = ("submitted", "limit", "context", "command_timeout", "timeout", "error")
 
 
 def episode_metrics(result: Any, outcome: Outcome) -> dict[str, float]:

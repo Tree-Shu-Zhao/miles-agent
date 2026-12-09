@@ -1,31 +1,19 @@
 """Stage E of the R2S pipeline: full-parameter FT of the base teacher on stage D's labels (torchrun + FSDP).
 
-Objective (label.py, "suffix"): the privileged top-k target (the frozen teacher with the selected takeover in
-context) on every assistant token of the pilot episode from the mined turn to the end, thinking, tool call and
-turns without a tool call alike; the input is the plain episode. Loss per labeled position p (the model's
-distribution FOR token p sits at logits[p-1]):
+Loss per labeled position p (label.py's "suffix" objective; any other is refused):
     CE = -sum_k softmax(tgt_lps)_k * log_softmax(logits[p-1])[tgt_ids_k]
-row loss = mean over the row's positions; the step loss is the mean over the batch rows. Label files with any
-other objective or a non-privileged position are refused: the teacher trains label.py's objective and nothing
-else, and the report records it. Optimizer: AdamW(lr, betas 0.9/0.95, wd 0), linear warmup --warmup-steps then
-cosine to --min-lr-ratio, grad clip --clip, global batch --grad-accum rows, --epochs epochs. Split: goal-disjoint
-(md5 of goal mod 100 < --val-pct -> val). Gate: the held-out CE on the labeled positions must drop start -> end
-(FT_PASS), else FT_FAIL, exit 2, the report written and nothing exported; --skip-gate exports anyway
-(FT_GATE_SKIPPED). The defaults are the campaign's (select.FT_*); the logic is REF's (the campaign branch's
-miles_agent/r2s/teacher_ft.py) with torch and transformers imported where they are used, so the label checks,
-the split, the schedule and the export sidecars run (and are tested) without them.
-
-Qwen3.5 checkpoints are VLM wrappers (Qwen3_5ForConditionalGeneration, decoder under text_config, vision tower
-sibling): the wrapper class is loaded so the vision tower is kept (frozen) in the export, the base config.json is
-served verbatim (patch_saved_config) and the processor sidecars are copied, so sglang serves the result like the
-base model.
+averaged over the row's positions, then over the batch. AdamW with linear warmup then cosine; a goal-disjoint val
+split (md5 of goal mod 100 < --val-pct). Gate: the held-out CE must drop (FT_PASS), else FT_FAIL, exit 2 and no
+export; --skip-gate exports anyway. torch and transformers are imported where used, so the rest runs without them.
+Qwen3.5 checkpoints are VLM wrappers: the wrapper class is loaded so the (frozen) vision tower, the base config.json
+and the processor files survive the export and sglang serves the result like the base model.
 
     torchrun --standalone --nproc-per-node 4 -m miles_agent.r2s.teacher_ft \\
-        --data labels.jsonl --model-path $MILES_AGENT_MODELS/Qwen3.5-9B --out-dir $MILES_AGENT_MODELS/r2s-alfworld-qwen3.5-9b-teacher-for-qwen3.5-4b
+        --data labels.jsonl --model-path $MILES_AGENT_MODELS/Qwen3.5-9B \\
+        --out-dir $MILES_AGENT_MODELS/r2s-alfworld-qwen3.5-9b-teacher-for-qwen3.5-4b
 
-scripts/r2s_teacher_ft.sh runs it into <out>.tmp and promotes the dir on FT_PASS (a scheduler wrapper may run that
-script on a cluster node: docs/cluster.md). Output name convention: r2s-<env>-<teacher>-teacher-for-<student>, the Hub names of the release (the launcher's
-family rule resolves it).
+scripts/r2s_teacher_ft.sh runs it into <out>.tmp and promotes the dir on FT_PASS. Output name:
+r2s-<env>-<teacher>-teacher-for-<student>.
 """
 
 from __future__ import annotations

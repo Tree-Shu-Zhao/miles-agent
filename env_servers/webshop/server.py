@@ -1,22 +1,10 @@
 #!/usr/bin/env python3
-"""WebShop engine server (py3.10 tier).
+"""WebShop engine server (py3.10 tier, JDK on PATH), proxied to by the py3.13 webshop_env adapter.
 
-Two backends, selected by --engine-workers:
-
-- ``--engine-workers 0`` (shared): ONE ``SimServer`` behind an ``RLock``.
-  Every engine op serializes on the lock — the vendored stack is thread-unsafe
-  — so throughput is single-engine. Test / fallback / tiny-catalog mode.
-- ``--engine-workers K`` (pool, PRODUCTION default): K worker PROCESSES, each
-  its own engine, hosting many lightweight per-episode envs; K x parallel
-  Lucene search. See _engine_worker.py and docs/webshop_integration.md.
-
-Runs in the micromamba py3.10 env (JDK on PATH). The py3.13 webshop_env
-adapter proxies to it; this server owns env mechanics only, reward remap lives
-in recipes/webshop/reward.py (this returns the RAW score as info.task_score).
-
-Flag defaults are for manual runs and must equal env_servers/webshop/defaults.sh
-(launch_engine.sh passes everything explicitly). Only WEBSHOP_VENDOR and
-WEBSHOP_DATA_DIR are read from the environment.
+--engine-workers 0: one ``SimServer`` behind an ``RLock`` (tests, fallback). --engine-workers K (production): K worker
+processes, each with its own engine (_engine_worker.py). Returns the raw score as info.task_score; the reward remap is
+recipes/webshop/reward.py's. Flag defaults are for manual runs and must equal defaults.sh (launch_engine.sh passes
+every flag); only WEBSHOP_VENDOR and WEBSHOP_DATA_DIR are read from the environment.
 """
 
 import argparse

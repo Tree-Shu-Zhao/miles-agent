@@ -1,17 +1,9 @@
-"""Fake ScienceWorldEnv factory, resolved INSIDE spawn'd worker processes (tests only).
+"""Fake ScienceWorldEnv factory for tests, resolved inside the spawned worker processes.
 
-Importable as a top-level module: pytest (prepend import mode) puts this tests/
-directory on sys.path, and multiprocessing spawn children inherit the parent's
-sys.path. Monkeypatching cannot cross the process boundary, which is exactly
-why the server exposes the env_factory config seam.
-
-Mirrors the slice of the real API the worker touches: load / reset / step /
-get_task_description / get_possible_actions / get_possible_objects /
-server.getCompleted / close. Failure modes are scripted by VARIATION number
-(task names must pass task_splits validation): BOOM_VAR raises at load (worker
-survives), HANG_VAR blocks far past any test timeout, DIE_VAR kills the worker
-process outright. Step commands: "half" -> score 50, "win" -> score 100 +
-completed, "bogus" -> the simulator's no-match sentence, "explode" -> raises,
+Importable as a top-level module (pytest puts tests/ on sys.path, and spawn children inherit it); monkeypatching
+cannot cross the process boundary, hence the server's env_factory seam. It mirrors the slice of the API the worker
+uses. Failures are scripted by variation: BOOM_VAR raises at load, HANG_VAR hangs, DIE_VAR kills the worker. Step
+commands: "half" -> score 50, "win" -> 100 + completed, "bogus" -> the no-match sentence, "explode" -> raises,
 anything else -> a neutral move.
 """
 

@@ -1,20 +1,13 @@
-"""env/* metrics: the environment counters each episode reports, averaged over the samples and logged next to
-miles' own rollout and eval metrics (launcher.ENV_METRICS_ARGS: miles' --custom-rollout-log-function-path and
---custom-eval-rollout-log-function-path; both return False, so miles' default logging still runs after them).
+"""env/* metrics: the per-episode environment counters, averaged over the samples and logged beside miles' own.
 
-Producers fill sample.metadata["env_metrics"] with numbers. In this repo:
-  - agent_bridge forwards the agent's counters (gym_root's tool_call_agent: policy_400_truncated, tool_errors) and
-    sets run_transport_failed=1 when the /run call itself failed. Without that counter, a failed call would be
-    a silent 0.0 reward that looks like a wrong answer.
-  - the OPD generate hook adds its opd_* turn and teacher-scoring metrics.
-Every key is a mean over the full sample set; a sample without the key counts as 0. Names:
-  - training rollouts: rollout/env/<key> against rollout/step;
-  - evaluations: eval/<dataset>/env/<key> against eval/step.
-Before the miles v0.2.0 bump, miles-env-metrics.patch logged the same names from inside miles.
+Wired via launcher.ENV_METRICS_ARGS (miles' --custom-rollout-log-function-path and
+--custom-eval-rollout-log-function-path); both return False, so miles' default logging still runs.
 
-Caveat: verified on session-server v1, where the agent's metadata is merged into the sample driver-side. Under
---use-session-server v2 the server merges the agent's metadata, so check that env_metrics reaches the samples
-before relying on env/* there.
+Producers put numbers in sample.metadata["env_metrics"] (agent_bridge: the agent's counters and run_transport_failed;
+the OPD generate hook: opd_*). Each key is a mean over all samples (a missing key counts as 0), logged as
+rollout/env/<key> and eval/<dataset>/env/<key>.
+
+Caveat: verified on session-server v1 only; under --use-session-server v2, check that env_metrics reaches the samples.
 """
 
 import logging

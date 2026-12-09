@@ -1,36 +1,15 @@
 # pyright: reportMissingImports=false
-"""search_r1 recipe launcher: Miles <-> tool_call_agent GRPO
-on the wiki_search environment.
+"""search_r1 recipe launcher: Miles <-> tool_call_agent GRPO on the wiki_search environment.
 
-Cross-framework alignment run: the science config below follows the protocol
-both proven baselines share, with two documented deviations
-(eps-clip-high 0.28 and adam-beta2 0.98; see the inline notes at their
-definitions in miles_agent/launcher.py) -
-- nemo-rl: its GRPO config for this task (sync colocated, 3 nodes
-  optimum) + grpo_async_2n/3n (disaggregated fully-async),
-- slime:   the r2s nrl-align job's ALIGN_ARGS
-  (drain-async, 3 nodes = 2 train + 1 rollout).
-64 prompts x 8 samples = 512 rollouts/step, global batch 512 (mu=1), lr 1e-6
-constant + warmup 142, KL 0.001 low_var_kl, clip 0.2/0.28, temp/top_p 1.0,
-per-turn response 1024 / context 16384, 500 steps, eval every 50 on the exact
-893-row nemo-rl validation set (per-source slices). Do not change any of these
+A cross-framework alignment run: the config follows the protocol the nemo-rl and slime baselines share, with two
+documented deviations (eps-clip-high 0.28, adam-beta2 0.98; see miles_agent/launcher.py). 64 prompts x 8 samples,
+1024 tokens a turn, context 16384, 500 steps, eval every 50 on nemo-rl's 893-row validation set. Do not change these
 without re-running the baselines.
 
-Topologies (--topology): colocated_1n | async_3n | fully_async_3n - see
-miles_agent/launcher.py for the drain/staleness semantics of each arm.
-
-Prerequisites:
-- A NeMo Gym deployment serving wiki_search + tool_call_agent
-  (scripts/start_gym.sh); point AGENT_SERVER_URL at the tool_call_agent server.
-- The wiki_search resources server needs a reachable FlashRAG-style retriever
-  (its configs/wiki_search.yaml retriever_base_url).
-- The policy model's family plumbing (TITO tokenizer, chat template kwargs, the
-  engines' tool-call parser) follows --model-name (miles_agent/launcher.py
-  MODEL_FAMILIES; default Qwen3.5-4B).
-- Prompt/eval data from recipes/search_r1/prepare_data.py. The eval file must
-  be the converted nemo-rl validation.jsonl: 893 rows in source blocks
-  (128 each of nq/triviaqa/popqa/hotpotqa/2wiki/musique + 125 bamboogle, in
-  that order) - the per-source slices below index into it.
+Needs a gym serving wiki_search + tool_call_agent (scripts/start_gym.sh; AGENT_SERVER_URL), a FlashRAG-style
+retriever (configs/wiki_search.yaml retriever_base_url), and data from recipes/search_r1/prepare_data.py. The eval
+file must be nemo-rl's validation.jsonl in its source-block order (128 each of nq/triviaqa/popqa/hotpotqa/2wiki/musique
++ 125 bamboogle): the per-source slices index into it. Topologies: colocated_1n | async_3n | fully_async_3n.
 
 Usage:
     AGENT_SERVER_URL=http://<gym-host>:<port> python run.py --topology colocated_1n

@@ -1,59 +1,29 @@
 #!/bin/bash
-# scripts/fetch_data.sh — an environment's data: download / verify the UPSTREAM files (every dataset belongs to its
-# upstream project; this repo ships processing code and digests only) and run this repo's converters, so that every
-# derived file is rebuilt from the official source and checked against its pinned digest.
+# scripts/fetch_data.sh — fetch and verify an environment's upstream data and run this repo's converters, so every
+# derived file is rebuilt from the official source and checked against its pinned digest (the repo ships no data).
+# Each form ends with `FETCH_DATA_OK env=<env> ...`.
 #
 #   scripts/fetch_data.sh [--dry-run] alfworld
-#       alfworld-download --data-dir $ALFWORLD_DATA (default $MILES_AGENT_DATA/alfworld): the venv binary
-#       $GYM_VENV_ROOT/gym_venvs/resources_servers/alfworld_env/.venv/bin/alfworld-download when GYM_VENV_ROOT is
-#       set, else the alfworld-download on PATH (none: a FATAL printing the command to run inside the alfworld_env
-#       venv); then $ALFWORLD_DATA/json_2.1.1 must exist.                           FETCH_DATA_OK env=alfworld dir=
+#       alfworld-download into $ALFWORLD_DATA (default $MILES_AGENT_DATA/alfworld), from the alfworld_env venv under
+#       GYM_VENV_ROOT, else from PATH
 #   scripts/fetch_data.sh [--dry-run] scienceworld [--from <TCOD campaign test.jsonl> | --synthesize]
-#       the simulator jar ships inside the scienceworld wheel (nothing to download; SCIENCEWORLD_JAR, alias SCIW_JAR,
-#       pins another one); the JDK is checked (java >= 11 under SCIENCEWORLD_JAVA_HOME, alias SCIW_JAVA_HOME, else
-#       JAVA_HOME, else $TOOLS_DIR/jdk-17 when that dir exists, else the java on PATH: the ladder's order, shared
-#       through scripts/lib/common.sh scienceworld_java_home). The eval list recipes/scienceworld/prepare_data.py
-#       reads is DERIVED data and is not in the repository: TCOD's eval taskset, 1308 tasks
-#       (recipes/scienceworld/data/README.md). --from re-serialises the campaign's test.jsonl (task_splits.load_test
-#       checks it) to ${SCIENCEWORLD_TEST_LIST:-$MILES_AGENT_DATA/scienceworld/scienceworld_test1308.jsonl} and
-#       FATALs unless its sha256 is the pinned one (${SCIENCEWORLD_TEST_SHA256:-the paper's list}); --synthesize
-#       writes the same tasks in sorted (task_name, var_num) order there (its own pinned sha256; the valid_unseen
-#       slice then differs from the paper's); neither flag: an existing list is classified by digest
-#       (order=frozen|synthesized, else a WARN) and the upstream pointer printed (DATA_UPSTREAM); none present: the
-#       manual step (DATA_MANUAL_STEP) and exit 2.        FETCH_DATA_OK env=scienceworld test_list= sha256= [order=]
-#       (order=synthesized after --synthesize; order=frozen|synthesized|unknown without a flag; none after --from)
+#       checks the JDK (java >= 11) and writes the 1308-task eval list to SCIENCEWORLD_TEST_LIST (default
+#       $MILES_AGENT_DATA/scienceworld/scienceworld_test1308.jsonl): --from re-serialises the campaign's file and
+#       checks its pinned sha256 (SCIENCEWORLD_TEST_SHA256); --synthesize writes the same tasks in sorted order
+#       (another digest). Neither flag: an existing list is classified by digest; no list: DATA_MANUAL_STEP, exit 2
 #   scripts/fetch_data.sh [--dry-run] webshop --from <dir> [--full]
-#       copies the WebShop authors' catalog files (items_shuffle_1000.json items_ins_v2_1000.json
-#       items_human_ins.json; --full adds items_shuffle.json items_ins_v2.json) from <dir> into the engine's data dir
-#       — $WEBSHOP_DATA_DIR of env_servers/webshop/defaults.sh, i.e. $WEBSHOP_HOME/webshop/data, where
-#       env_servers/webshop/setup.sh looks before it tries a download; WEBSHOP_HOME default $MILES_AGENT_DATA/webshop —
-#       after checking each md5 against env_servers/webshop/data_md5.txt (`<name> <md5>` lines; an entry may be a
-#       PREFIX of the md5 — the repo only has 8-hex prefixes — and a full 32-hex entry must match whole;
-#       WEBSHOP_MD5_TABLE overrides the file; a name without an entry is copied with a WARN). Without --from: the
-#       manual step is printed (DATA_MANUAL_STEP) and the exit code is 2. The Lucene index build stays
-#       env_servers/webshop/setup.sh's.                                                FETCH_DATA_OK env=webshop dir=
+#       copies the WebShop catalog files into $WEBSHOP_HOME/webshop/data after checking their md5s against
+#       env_servers/webshop/data_md5.txt (--full adds the full-size files); without --from: DATA_MANUAL_STEP, exit 2
 #   scripts/fetch_data.sh [--dry-run] webshop --regenerate-goals [--engine-url U]
-#       rebuilds the goals export webshop_goals.jsonl (WEBSHOP_GOALS_FILE; default the recipe's data dir, where it is
-#       gitignored: docs/data.md) from a RUNNING engine (U, else ${WEBSHOP_ENGINE_BASE_URL:-http://127.0.0.1:
-#       $WEBSHOP_SERVER_PORT}; start it with env_servers/webshop/launch_engine.sh) through
-#       env_servers/webshop/export_goals.py and FATALs unless the exporter's goals_digest equals
-#       ${WEBSHOP_GOALS_DIGEST:-455c9eaa96191605} (the exported file stays in place for inspection); on success the
-#       exporter's sidecar is copied to the name webshop_goals.meta.json beside it.
-#                                                                   FETCH_DATA_OK env=webshop goals= goals_digest=
+#       rebuilds webshop_goals.jsonl (WEBSHOP_GOALS_FILE) from a running engine through
+#       env_servers/webshop/export_goals.py; FATAL unless its goals_digest equals WEBSHOP_GOALS_DIGEST (default
+#       455c9eaa96191605)
 #   scripts/fetch_data.sh [--dry-run] search_r1 [--splits <split>...]
-#       gym_root/resources_servers/wiki_search/data/prepare.py --output-dir $WIKI_SEARCH_DATA (default
-#       $MILES_AGENT_DATA/wiki_search; network + the huggingface_hub package: the FlashRAG files come from the Hub;
-#       --splits takes split names only, train validation test, and the next flag or environment name ends the list),
-#       then train.jsonl and validation.jsonl are linked into gym_root/resources_servers/wiki_search/data/ (the gym
-#       config's paths; a stale link is replaced, a placeholder copy of example.jsonl — the venv build's boot probe
-#       leaves one — is moved aside as placeholder_<split>.jsonl, any other regular file is a FATAL).
-#                                                                             FETCH_DATA_OK env=search_r1 dir=
-#   --dry-run (also DRY_RUN=1) prints every command as `DRY_RUN <label>: <argv>` and exits 0 before any side effect
-#   (a missing file or tool is a WARN there; a manual step too); every failure prints `FATAL: <text>` first.
-#   Knobs come from the environment, then local.env (scripts/lib/common.sh): MILES_AGENT_DATA ALFWORLD_DATA
-#   GYM_VENV_ROOT SCIENCEWORLD_JAVA_HOME JAVA_HOME TOOLS_DIR SCIENCEWORLD_JAR SCIENCEWORLD_TEST_LIST
-#   SCIENCEWORLD_TEST_SHA256 WEBSHOP_HOME WEBSHOP_SERVER_PORT WEBSHOP_ENGINE_BASE_URL WEBSHOP_MD5_TABLE
-#   WEBSHOP_GOALS_FILE WEBSHOP_GOALS_DIGEST WIKI_SEARCH_DATA PYTHON CURL.
+#       wiki_search's data/prepare.py into $WIKI_SEARCH_DATA (default $MILES_AGENT_DATA/wiki_search; needs network),
+#       then links train.jsonl and validation.jsonl into gym_root/resources_servers/wiki_search/data/
+#   --dry-run (also DRY_RUN=1) prints every command as `DRY_RUN <label>: <argv>` and exits 0; failures print
+#   `FATAL: <text>`. Other knobs (environment, then local.env): GYM_VENV_ROOT SCIENCEWORLD_JAVA_HOME JAVA_HOME
+#   TOOLS_DIR SCIENCEWORLD_JAR WEBSHOP_SERVER_PORT WEBSHOP_ENGINE_BASE_URL WEBSHOP_MD5_TABLE PYTHON CURL.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

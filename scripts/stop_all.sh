@@ -1,21 +1,13 @@
 #!/bin/bash
-# scripts/stop_all.sh — stop what a run, or a crashed one, left on this machine, in the launcher's own cleanup order
-# (miles_agent/launcher.py cleanup(): the sglang engines — a process NAME match, a command-line match would also hit an
-# external ray head whose python lives under an sglang venv — then the trainer: train.py, train_async.py,
-# MegatronTrain), then the gym servers (`gym env start`, nemo_gym), the WebShop engine (launch_engine.sh,
-# webshop/server), the servers scripts/serve_model.sh left (their pid files under ${TMPDIR:-/tmp}/miles-agent-${USER:-user}/,
-# serve_model.sh's node-local default, plus SERVE_PID_FILE when set; each a setsid leader signalled as a process
-# group, after <pid file>.stop is written so that the foreground serve_model.sh ends with SERVE_STOPPED instead of a
-# FATAL), and last the ray cluster. Every signal goes through an external
-# `xargs kill`: TERM to each hit, a 10 s grace, KILL to the survivors; this script's own shell and its parent are
-# never signalled. Nothing is deleted: a pid file whose process is gone is skipped.
+# scripts/stop_all.sh — stop what a run, or a crashed one, left on this machine, in the launcher's cleanup order: the
+# sglang engines, the trainer, the gym servers, the WebShop engine, the servers scripts/serve_model.sh left (through
+# their pid files), then the ray cluster. TERM, a 10 s grace, then KILL; this script and its parent are never
+# signalled. Nothing is deleted.
 #
 #   scripts/stop_all.sh [--dry-run] [--keep-ray]
 #     --keep-ray   leave the ray cluster up (a head other runs share: scripts/ray_cluster.sh head)
-#     --dry-run    print `DRY_RUN pgrep: <args>` per pattern and `DRY_RUN kill: -TERM <pids>` per hit (the groups as
-#                  `-- -<pid>`), `DRY_RUN ray_stop:`; signal nothing
-#   Ends with STOP_ALL_OK killed=<n> (the distinct pids TERMed). Knobs: TMPDIR USER SERVE_PID_FILE (the pid files),
-#   RAY_BIN.
+#     --dry-run    print the `DRY_RUN pgrep:` / `DRY_RUN kill:` / `DRY_RUN ray_stop:` lines; signal nothing
+#   Ends with STOP_ALL_OK killed=<n>. Knobs: TMPDIR USER SERVE_PID_FILE (the pid files), RAY_BIN.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

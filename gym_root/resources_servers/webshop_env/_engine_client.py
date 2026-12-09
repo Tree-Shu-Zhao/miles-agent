@@ -1,37 +1,15 @@
 """Async HTTP client for the py3.10 WebShop engine server.
 
-The engine speaks the minimal session protocol:
-
     POST {base}/reset  {"session_id", "task_id", "split", "goal_id"?}  -> {"obs", "info"}
     POST {base}/step   {"session_id", "action"}                        -> {"obs", "reward", "done", "info"}
     POST {base}/close  {"session_id"}                                  -> {}
 
-``goal_id`` is the goal's 16-hex CONTENT id (agent_utils/webshop_goals.py); the
-engine resolves it to its list index and answers 400 for an id it does not
-have (dataset and engine disagree on catalog / goal code). ``task_id`` is the
-legacy positional reference (engine list index). ``goal_id`` is only put on the
-wire when given, so the legacy body stays byte-identical.
-
-Deliberately NOT nemo_gym.server_utils.request (which retries connection
-errors forever — fine in-mesh, fatal for a wedged engine). Bounded retries,
-hard per-call timeout, and — crucially — /step retries ONLY pre-send
-(connect) failures: a WebShop click mutates engine session state, so a blind
-retry could apply an action twice. Raises EngineError on failure so the
-adapter drops the trajectory instead of faking a reward.
-
-Retry matrix (``retries`` attempts after the first; back-off 2s, 4s, ... 10s):
-
-    4xx            never retried (protocol bug, or 410 = episode gone)
-    /reset         retried on 5xx and any transport failure, with a FRESH
-                   session_id per attempt (a late-landing earlier attempt can
-                   then only create an orphan the engine TTL-evicts, never
-                   overwrite the live episode)
-    /step, /close  retried only on ConnectError / ConnectTimeout (the request
-                   provably never reached the engine)
-
-Malformed 2xx bodies (non-JSON, non-object, missing or mistyped fields) are
-EngineError too: a protocol fault must surface as an infrastructure failure
-(adapter 502 -> run_transport_failed -> group dropped), never as reward 0.
+``goal_id`` is the goal's content id (agent_utils/webshop_goals.py; the engine answers 400 for one it lacks);
+``task_id`` is the legacy list index, and ``goal_id`` is sent only when given. Bounded retries and a hard timeout per
+call (not nemo_gym's retry-forever request): a 4xx is never retried; /reset retries 5xx and transport failures with a
+fresh session_id each time; /step and /close retry only connect failures, since a click mutates engine state. Any
+failure, malformed 2xx bodies included, raises EngineError, so the adapter drops the trajectory (502 ->
+``run_transport_failed``) instead of faking a reward.
 """
 
 import asyncio

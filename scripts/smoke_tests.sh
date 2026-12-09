@@ -1,22 +1,16 @@
 #!/bin/bash
-# scripts/smoke_tests.sh — the contract smoke of an environment that has miles importable (the image, or a machine
-# with miles installed): this repo's test suite, then the miles fast tests that cover the patches of patches/miles/
-# (the None-safe reward metrics and train-data conversion, the save while resident in both drivers, the fp32 LM head
-# and its flag), and `CONTRACT_TESTS_OK` last. It is what a job wrapper runs as its environment smoke
-# (docs/cluster.md, PROJECT_SMOKE_CMD; the old in-repo wrapper's environment-smoke job ran these lines inline), and
-# what anyone runs after a rebuild of the image or a bump of the pins.
+# scripts/smoke_tests.sh — the contract smoke of an environment where miles imports (the image, or a machine with
+# miles installed): this repo's tests, then the miles fast tests that cover patches/miles/, then `CONTRACT_TESTS_OK`.
+# A job wrapper runs it as its environment smoke (docs/cluster.md, PROJECT_SMOKE_CMD); run it after rebuilding the
+# image or bumping the pins.
 #
 #   scripts/smoke_tests.sh [--dry-run]
 #     1. (cd $REPO && $PYTHON -m pytest -q -p no:cacheprovider -rs tests)
-#     2. when $MILES_ROOT/tests/fast exists: (cd $MILES_ROOT && env -u CUDA_VISIBLE_DEVICES $PYTHON -m pytest -q
-#        -p no:cacheprovider <the fast tests below>);
-#        fixtures may declare 8 GPUs, which ray refuses only when CUDA_VISIBLE_DEVICES lists fewer — hence the env -u;
-#        no tests/fast under MILES_ROOT: `WARN: no miles fast tests under <root>` and step 2 is skipped
+#     2. when $MILES_ROOT/tests/fast exists, the miles fast tests below with CUDA_VISIBLE_DEVICES unset (fixtures may
+#        declare 8 GPUs); else a WARN
 #     3. CONTRACT_TESTS_OK
-#     --dry-run (also DRY_RUN=1): `DRY_RUN cwd:` + `DRY_RUN pytest_repo:`, then `DRY_RUN cwd:` + `DRY_RUN pytest_miles:`
-#     (or the WARN) with the argv; exit 0, nothing run, no marker
-#   A failing suite ends in `FATAL: <which> failed (rc=<n>)` with its exit code. Knobs: MILES_ROOT (scripts/lib/common.sh:
-#   /root/miles when that dir exists, else the submodule), PYTHON, HF_HOME, local.env.
+#     --dry-run (also DRY_RUN=1): print the pytest lines; exit 0, no marker
+#   A failing suite ends in `FATAL: <which> failed (rc=<n>)`. Knobs: MILES_ROOT, PYTHON, HF_HOME, local.env.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

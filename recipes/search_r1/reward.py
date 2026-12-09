@@ -1,18 +1,11 @@
 """search_r1 reward shaping: format + budget terms on top of the env score.
 
-Plugged into miles_agent/reward_routing.py via REWARD_SHAPING_PATH=reward.shape
-(set by run.py). This file owns every wiki_search-specific assumption (the
-<answer> tag convention the task prompt asks for); the library stays
-env-agnostic. The tool-call markup is the model's (its chat template and the
-engine's parser), so the budget term counts the calls tool_call_agent reports
-(env_metrics.tool_call_count), never markup in the response text.
+Plugged in via REWARD_SHAPING_PATH=reward.shape (set by run.py). The budget term counts the calls tool_call_agent
+reports (env_metrics.tool_call_count), never markup in the response text. Both coefficients default 0, so shape is
+the identity:
 
-Coefficients (both default 0 -> shape is the identity and runs are
-byte-identical to the unshaped campaign arms):
-
-    REWARD_FORMAT_COEF   + coef if the response carries a parseable
-                         <answer>...</answer> tag (format adherence)
-    REWARD_BUDGET_COEF   - coef per tool call the model issued (search budget)
+    REWARD_FORMAT_COEF   + coef if the response carries a parseable <answer>...</answer> tag
+    REWARD_BUDGET_COEF   - coef per tool call the model issued
 """
 
 import os

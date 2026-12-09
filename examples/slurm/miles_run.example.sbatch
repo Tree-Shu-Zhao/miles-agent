@@ -1,16 +1,14 @@
 #!/bin/bash
-# examples/slurm/miles_run.example.sbatch — the smallest Slurm wrapper of scripts/run_local.sh (docs/cluster.md): the
-# four portable headers, Contract A exported, one task per node that execs the entry, the USR1 relay of Contract C
-# and the two job markers of Contract D. A site's account / partition / QOS / gres / log lines stay comments
-# (`##SBATCH`): pass them as sbatch flags, which beat headers. Submit from the checkout:
+# examples/slurm/miles_run.example.sbatch — the smallest Slurm wrapper of scripts/run_local.sh (docs/cluster.md):
+# Contract A exported, one task per node that execs the entry, the USR1 relay (Contract C) and the job markers
+# (Contract D). Site lines (account, partition, QOS, gres, log) stay `##SBATCH` comments: pass them as sbatch flags.
 #
 #   sbatch --export=ALL,RUN_TAG=alf1,RECIPE=alfworld [-A <account> -p <partition> --gres=gpu:4] \
 #       examples/slurm/miles_run.example.sbatch
-# a wrapped --export= list continues at column 0: bash removes the newline, so keep the list on one line
+# (keep the --export= list on one line)
 #
-# Not here, on purpose (site policy, added by a site's own wrapper around the same entry): requeue after a
-# preemption, an idle watchdog, a stale-file sweep, secrets, container flags (one commented srun line shows the
-# container form). Resume after JOB_STOPPED_TO_RESUME: submit again with the same RUN_TAG.
+# Requeue, watchdogs, stale-file sweeps, secrets and container flags belong to a site's own wrapper. To resume after
+# JOB_STOPPED_TO_RESUME, submit again with the same RUN_TAG.
 #SBATCH -N 1
 #SBATCH -t 04:00:00
 #SBATCH -J miles_run

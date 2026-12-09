@@ -1,48 +1,26 @@
 #!/bin/bash
-# The R2S repair pipeline on one GPU machine: stages A -> B [-> J] -> C -> D of miles_agent.r2s over the pilot dump
-# of an opd arm (docs/r2s.md section 4), with the servers the stages dial started here over scripts/lib/sglang.sh.
-# The base teacher (:13141, GPUs 0..TEACHER_DP-1; the family's fixed template with thinking defaulted off, its
-# tool-call and reasoning parsers, --served-model-name teacher) serves from the first stage through D, stage D's
-# labels being that teacher's own privileged pass (design F1); the student's base checkpoint prefills stage A
-# (:13142, the next GPU, stopped after A); when JUDGE_MODEL is not the teacher's dir a judge serves stage J (:13143,
-# the GPUs after the teacher's, stopped after J), else the teacher's server answers the judge's requests (their
-# enable_thinking true wins over the template's default, D6). Sourced: the training entry runs r2s_pipeline_main
-# right after GYM_UP under MODE=r2s_pipeline, so the recipe's gym stack, data prep, preempt
-# sentinel and idle watchdog are inherited (D7); no scheduler call, so a plain machine with the recipe's
-# env_loop_agent on :8200 sources this file under scripts/lib/sglang.sh's contract (add_cleanup, RUN_TAG, the
-# MILES_AGENT_* dirs) and calls r2s_pipeline_main.
-#   TAG           names the outputs: $MILES_AGENT_DATA/r2s/<TAG>/{states,fold,judge,tau,labels}.jsonl,
-#                 each with <file>.summary.json (the stage's marker closes it)
-#   RECIPE        alfworld | scienceworld | webshop: the stages' --env (select.ENV_DEFAULTS), the gym the job booted
-#   DUMP_GLOB     the pilot dump files, stage A's input ($MILES_AGENT_RESULTS/<pilot RUN_TAG>/opd_dump/dump_*.jsonl);
-#                 STATES_IN / FOLD_IN start from a finished stage's output instead
-#   STAGES        A,B,C,D (default; B,C,D under STATES_IN, C,D under FOLD_IN), any subset in that order; J goes
-#                 before C when the env's check is judge (WebShop) and C runs
-#   TEACHER_MODEL (a name under $MILES_AGENT_MODELS) or TEACHER_HF  the base teacher being repaired
-#   JUDGE_MODEL   Qwen3.5-9B (the paper's judge for both teachers, D15) or JUDGE_HF
-#   POLICY_HF     the student's base checkpoint (the entry's POLICY_MODEL, default Qwen3.5-4B): the
-#                 tokenizer of the rows and stage A's student server
-#   R2S_ARGS_A|B|J|C|D  more flags for one stage, verbatim and last (--force reruns a finished stage, --limit N
-#                 a smoke, --env-config a table laid over ENV_DEFAULTS): a knob change never edits this script.
-#                 The value is word-split without quote re-parsing (a JSON value is one word without spaces); the
-#                 one case that needs it: a Qwen3 hybrid student whose campaign v1 rows were rendered thinking off
-#                 (launcher.py MODEL_FAMILIES["Qwen3-"] keeps the template's default, thinking on, so stage D
-#                 would drop every such state as prompt_retok_mismatch) passes
+# scripts/r2s_pipeline.sh — the R2S repair pipeline on one GPU machine: stages A -> B [-> J] -> C -> D of
+# miles_agent.r2s over an opd arm's pilot dump (docs/r2s.md section 4), with the servers the stages dial started over
+# scripts/lib/sglang.sh: the base teacher (:13141, GPUs 0..TEACHER_DP-1, through stage D), the student's base
+# checkpoint for stage A (:13142), and a judge for stage J (:13143) unless JUDGE_MODEL is the teacher's.
+# Sourced: the training entry runs r2s_pipeline_main after GYM_UP under MODE=r2s_pipeline; a plain machine with the
+# recipe's env_loop_agent on :8200 can source it under scripts/lib/sglang.sh's contract and call r2s_pipeline_main.
+#   TAG           outputs: $MILES_AGENT_DATA/r2s/<TAG>/{states,fold,judge,tau,labels}.jsonl, each with .summary.json
+#   RECIPE        alfworld | scienceworld | webshop
+#   DUMP_GLOB     stage A's input ($MILES_AGENT_RESULTS/<pilot RUN_TAG>/opd_dump/dump_*.jsonl); STATES_IN / FOLD_IN
+#                 start from a finished stage's output instead
+#   STAGES        A,B,C,D by default (B,C,D under STATES_IN, C,D under FOLD_IN); J runs before C when the env's check
+#                 is judge (WebShop)
+#   TEACHER_MODEL / TEACHER_HF the base teacher; JUDGE_MODEL (Qwen3.5-9B) / JUDGE_HF; POLICY_HF the student
+#   R2S_ARGS_A|B|J|C|D  extra flags for one stage, word-split (e.g. --force, --limit N, --env-config). A Qwen3 hybrid
+#                 student whose v1 rows were rendered thinking off needs
 #                 R2S_ARGS_A='--chat-template-kwargs {"enable_thinking":false}' and the same R2S_ARGS_D
-#   TOP_N 2400 MAX_PER_GOAL 3 (A); SAMPLES 8 TAKEOVER_TEMPERATURE 1.0 MIN_REPLAY_OK 0.7 (B); K 16 (D); CONCURRENCY
-#                 32 (A's and B's requests in flight); MIN_STATES 100 (the states B needs); STOP_AFTER_FOLD 0 (1:
-#                 the job ends after B with R2S_PIPELINE_PASS fold_only; B must be in STAGES); TEACHER_DP 2;
-#                 TEACHER_WAIT_TRIES 480 (x 5 s per server): the campaign's values (the campaign branch's
-#                 submit script)
-# Gates and markers: DIVERGENCE_DONE and >= MIN_STATES states -> R2S_DIVERGENCE_PASS; TAKEOVER_DONE ->
-# R2S_TAKEOVER_PASS; JUDGE_DONE -> R2S_JUDGE_PASS; SELECT_DONE -> R2S_SELECT_PASS; LABEL_DONE -> R2S_LABEL_PASS;
-# R2S_PIPELINE_PASS. A stage's gate refusal (TAKEOVER_FAIL under MIN_REPLAY_OK, LABEL_FAIL under the env's labeled
-# fraction: exit 2) and a missing marker are FATAL. A stage whose summary already carries its marker says so and
-# does nothing (the stages' own resume; R2S_ARGS_<S>=--force reruns it). With PREEMPT_SENTINEL set every stage gets
-# --stop-file and every server wait polls the same file: a raised sentinel ends the stage between rows, or the wait
-# while a server boots, the driver writes <sentinel>.done ({"stage", "rows"}; "boot", 0 for a wait), prints
-# R2S_PIPELINE_PREEMPT_STOP and returns 0, so the wrapper requeues and the requeued job
-# resumes per stage and row; without it the stages and the waits run to completion.
+#   TOP_N 2400 MAX_PER_GOAL 3 (A); SAMPLES 8 TAKEOVER_TEMPERATURE 1.0 MIN_REPLAY_OK 0.7 (B); K 16 (D); CONCURRENCY 32;
+#   MIN_STATES 100; STOP_AFTER_FOLD 0 (1: stop after B); TEACHER_DP 2; TEACHER_WAIT_TRIES 480 (x 5 s)
+# Markers: R2S_DIVERGENCE_PASS, R2S_TAKEOVER_PASS, R2S_JUDGE_PASS, R2S_SELECT_PASS, R2S_LABEL_PASS, then
+# R2S_PIPELINE_PASS. A gate refusal or a missing marker is a FATAL; a stage whose summary already has its marker is
+# skipped. With PREEMPT_SENTINEL set, a raised sentinel stops the stage between rows (or a server wait), writes
+# <sentinel>.done, prints R2S_PIPELINE_PREEMPT_STOP and returns 0; the requeued job resumes per stage and row.
 R2S_TEACHER_PORT=13141
 R2S_STUDENT_PORT=13142
 R2S_JUDGE_PORT=13143

@@ -1,24 +1,15 @@
 #!/bin/bash
-# scripts/check_patches.sh — the miles patch gate. The 3rdparty/miles gitlink pins the UPSTREAM base; the working tree
-# must be that base plus every patch under patches/miles/ (`git am`, in the order of patches/miles/series). The patched
-# commits exist only in working trees, and a bare `git submodule update` silently drops them: a job built from such a
-# tree fails late or quietly (no env/* metrics, a crash on the first unscored sample under --reward-key, no save before
-# a preemption). This is the check the cluster uploader ran before every stage, as a script of its own: each patch's
-# `Subject:` must be among the last 20 commit subjects of the miles checkout (a folded subject counts by its first
-# line), and series must list every patches/miles/miles-*.patch exactly once and nothing else.
+# scripts/check_patches.sh — the miles patch gate. The 3rdparty/miles gitlink pins the upstream base; the working tree
+# must be that base plus every patch of patches/miles/series, applied in order with `git am` (a bare
+# `git submodule update` silently drops them). A patch counts as applied when its `Subject:` is among the last 20
+# commit subjects of the checkout; series must list every patches/miles/miles-*.patch exactly once.
 #
 #   scripts/check_patches.sh [--dry-run] [--apply]
-#     (no flag)   check: every patch applied -> `PATCHES_OK applied=<n>/<total> newly_applied=0` as the last line;
-#                 a missing one -> `FATAL: 3rdparty/miles lacks patch <name> (<subject>); apply with ...`, exit 1
-#     --apply     `git am <patch>` for every series entry whose subject is missing, in series order (idempotent: an
-#                 applied entry is skipped), then the check above and the marker; the first failing am ends the run
-#                 with a FATAL and the `git am --abort` advice (printed, never run)
-#     --dry-run   (also DRY_RUN=1) prints the argv instead: `DRY_RUN git_log: ...` (the commit log is still read, the
-#                 only read there is) and, with --apply, one `DRY_RUN git_am: ...` per missing entry in series order;
-#                 a missing patch or checkout is a WARN; exit 0 before any side effect, without the marker
-#   Knobs (the environment, then local.env): MILES_SRC — the miles checkout, default $REPO/3rdparty/miles (the
-#   submodule; its .git must exist: an empty submodule dir would resolve to the checkout around it); MILES_PATCHES_DIR
-#   — the patch dir holding series, default $REPO/patches/miles; GIT — the git command, default git.
+#     (no flag)   check: `PATCHES_OK applied=<n>/<total> newly_applied=0` last, or a FATAL naming the missing patch
+#     --apply     `git am` each missing series entry in order (applied ones are skipped), then the check
+#     --dry-run   (also DRY_RUN=1) print `DRY_RUN git_log:` / `DRY_RUN git_am:` lines instead; exit 0, no marker
+#   Knobs (environment, then local.env): MILES_SRC (default $REPO/3rdparty/miles), MILES_PATCHES_DIR (default
+#   $REPO/patches/miles), GIT (default git).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

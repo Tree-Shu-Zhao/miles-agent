@@ -1,67 +1,28 @@
 """Build Miles prompt data for the webshop_env environment.
 
-Rows address goals by CONTENT, not by position. Each row carries
-``metadata.goal_id`` = sha1 of the goal's scoring-relevant fields
-(``gym_root/agent_utils/webshop_goals.py``: asin, name, category, query,
-product_category, instruction_text, attributes, goal_options, price_upper). The
-engine (env_servers/webshop) resolves goal_id -> its own goal at /reset and
-refuses ids it does not know, and the training entry refuses to start when
-the engine's goal SET digest differs from the dataset's. A list position was
-never a stable identity: change the goal seed, the catalog file or the vendored
-goal code and position 37 is another question, silently.
+Rows address goals by CONTENT: metadata.goal_id = sha1 of the goal's scoring-relevant fields
+(gym_root/agent_utils/webshop_goals.py). The engine (env_servers/webshop) resolves goal_id at /reset and refuses
+unknown ids, and the training entry refuses to start when the engine's goal-set digest differs from the dataset's.
 
-The goals come from the frozen export ``webshop_goals.jsonl`` (written from the
-real engine by ``env_servers/webshop/export_goals.py``, rebuilt bit-for-bit by
-``scripts/fetch_data.sh webshop --regenerate-goals`` and named by ``WEBSHOP_GOALS_FILE``;
-not committed, provenance + digest in ``recipes/webshop/data/README.md``) and are consumed IN FILE
-ORDER: positions in that FILE define the splits below, after collapsing rows
-that repeat an earlier row's content (same question; 9 such rows on the small
-catalog, the first at raw position 1367). The file order is the engine's
-seed-233 list order (the original WebShop / TCOD constant), so up to the first
-twin a position is TCOD's task_id; past it our positions sit up to 9 places
-before TCOD's raw ids. The dataset itself no longer depends on any runtime
-knob: the engine resolves goal_id -> goal, and the job refuses to start when
-the engine's goal SET digest differs from the file's.
+Goals come from the frozen export webshop_goals.jsonl (WEBSHOP_GOALS_FILE; written by
+env_servers/webshop/export_goals.py, rebuilt by scripts/fetch_data.sh webshop --regenerate-goals; provenance in
+recipes/webshop/data/README.md), in FILE ORDER, with repeated questions collapsed (9 on the small catalog). The
+order is the engine's seed-233 order, so up to the first repeat (raw position 1367) a position is TCOD's task_id.
 
-Two split layouts (--protocol; default canonical), over distinct-question positions:
+Split layouts (--protocol), over distinct-question positions:
+  tcod       TCOD's: train = pos 0..4095, test = pos 4096..4195 (split "tcod_test"), plus a 400-goal held-out
+             companion, pos 4196..4595 (split "heldout"). TCOD's train range contains the WebShop paper's test set
+             (pos < 500), so a tcod-trained model is not comparable to leaderboard numbers.
+  canonical  (default) the WebShop paper's: test = pos 0..499 (split "eval"), never trained; train = the rest; plus
+             POOL_GOAL_COUNT goals sampled from the whole pool with POOL_SAMPLE_SEED (split "eval_pool").
 
-  tcod       TCOD_examples/webshop/get_webshop_data.py: train = pos 0..4095
-             (4096 goals), test = pos 4096..4195 (100 goals). webshop_eval.jsonl
-             = that test set (rows 0..99, split "tcod_test") followed by a
-             400-goal held-out companion, pos 4196..4595 (rows 100..499, split
-             "heldout"; never trained, only there to read the curve with less
-             noise than 100 goals give). NOTE: TCOD's train range contains the
-             WebShop paper's test set (pos < 500), so a tcod-trained model is
-             not comparable to leaderboard numbers.
-  canonical  (default) WebShop paper (baseline_models/env.py): test = pos
-             0..499, fixed and never trained; train = the rest.
-             webshop_eval.jsonl = the 500 held-out goals (split "eval") plus
-             POOL_GOAL_COUNT goals sampled from the WHOLE pool with the constant
-             POOL_SAMPLE_SEED (split "eval_pool", the distribution
-             verl-agent/GiGPO validate on).
+The prompt is prompts/webshop/<--prompt>.py: "think" (default; TCOD's: reason in <think></think>, then the tool call)
+or "none", rendered for --model, so the job builds the rows per model family. Runs under the bare container python3.
 
-Stdlib plus two repo modules imported by path (no package install): the shared
-goal identity and miles_agent/tool_call_markup.py, so it runs under the bare
-container python3 (the engine deps live only in the py3.10 engine env). Actions
-travel as calls to the `act` tool declared per row (the engine's tool-call
-parser turns them into structured tool_calls; the webshop_env adapter reads
-arguments["command"], no text parsing). The prompt is prompts/webshop/<--prompt>.py
-(prompts/README.md): "think" (default; TCOD protocol: reason inside <think></think>
-first, then the tool call) or "none" (tool call only; wstrain1/wstrain2), rendered
-for --model (the HF checkpoint dir) by miles_agent/prompts.py, so its example call
-is the policy model's own markup, the rows belong to that model family and the job
-builds them per run. Miles row (consumed with --prompt-data ... --input-key prompt
---metadata-key metadata):
-
-    {"prompt": <the rendered prompt's messages>,
-     "metadata": {"tools": [ACT_TOOL], "goal_id": <16 hex>,
-                  "instruction_text": <the question, for humans reading logs>,
-                  "split": ..., "max_episode_steps": ..., "data_source": "webshop"}}
-
-A protocol.json sidecar records every parameter (the model, the prompt's name
-and sha256 included) plus the goal-set digest (``goals_digest`` =
-order-free digest of ALL ids in the goals file; the job compares it with the
-engine's /health.goals_digest) next to the two files.
+Row: {"prompt": <messages>, "metadata": {"tools": [ACT_TOOL], "goal_id": <16 hex>, "instruction_text", "split",
+      "max_episode_steps", "data_source": "webshop"}}
+Outputs: webshop_train.jsonl, webshop_eval.jsonl and protocol.json (every parameter, the prompt's sha256, and
+goals_digest: the order-free digest of all ids in the goals file, which the job compares with the engine's /health).
 """
 
 import argparse

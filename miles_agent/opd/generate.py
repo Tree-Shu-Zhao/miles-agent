@@ -1,20 +1,13 @@
 """The generate function of the opd arm and the pilot dump (launcher.OPD_GENERATE_FN,
 --custom-generate-function-path).
 
-Wraps miles' agentic episode (agentic_tool_call.generate: the TITO session trace of one
-env_loop_agent /run through agent_bridge.run) and, on TRAINING samples only,
-  1. segments the merged token stream into turns at the model's call marker and records the
-     deliberation metrics (metadata["env_metrics"]["opd_*"] -> wandb rollout/env/opd_*),
-  2. appends the episode to the R2S pilot dump when MILES_OPD_DUMP_DIR is set
-     (miles_agent.opd.dump; before scoring, the rows carry no teacher log-probs),
-  3. under --use-opd scores the stream on the teacher into Sample.teacher_log_probs
-     (miles_agent.opd.teacher_scoring). A sample the teacher could not score is ABORTED, so
-     the recipes' no-aborted filter drops its group: no step trains on a half-scored sample.
-TRUNCATED samples train in miles and are scored like COMPLETED ones; a non-aborted sample
-with no response is neither scored nor aborted (an empty teacher list keeps miles' length
-checks happy). Evaluation samples pass through untouched. The structured transcript
-agent_bridge forwards under the dump env var rides sample.metadata for this one hop and is
-popped from every sample, eval included, before anything else sees it.
+Wraps miles' agentic episode (agentic_tool_call.generate) and, on training samples only:
+  1. segments the token stream into turns at the model's call marker and records the opd_* env metrics;
+  2. appends the episode to the R2S pilot dump when MILES_OPD_DUMP_DIR is set (miles_agent.opd.dump);
+  3. under --use-opd scores it on the teacher into Sample.teacher_log_probs (miles_agent.opd.teacher_scoring).
+     A sample the teacher could not score is ABORTED, so the no-aborted filter drops its group.
+Truncated samples are scored like completed ones. Evaluation samples pass through untouched. The transcript
+agent_bridge forwards for the dump is popped from every sample.
 """
 
 import functools

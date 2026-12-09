@@ -1,25 +1,20 @@
 #!/bin/bash
-# scripts/eval_ckpt.sh — one eval-only pass over a saved checkpoint of a run, or over the policy's HF weights, under
-# the recipe's own evaluation protocol (miles_agent/eval_ckpt.py through recipes/<recipe>/eval_ckpt.py): a run of
-# scripts/run_local.sh with RUN_SCRIPT=eval_ckpt.py on one node (TOPOLOGY=colocated_1n, the only topology that has
-# train.py's eval-only branch). The decode gets a results dir of its own under $MILES_AGENT_RESULTS, a sibling of the
-# arm's, which is where eval_ckpt.py looks the arm up (<results>/<arm tag>/iter_<N>, pinned through a load view).
+# scripts/eval_ckpt.sh — one eval-only pass over a run's saved checkpoint, or over the policy's HF weights, under the
+# recipe's eval protocol (recipes/<recipe>/eval_ckpt.py): scripts/run_local.sh with RUN_SCRIPT=eval_ckpt.py and
+# TOPOLOGY=colocated_1n. The decode gets its own results dir under $MILES_AGENT_RESULTS, beside the arm's.
 #
-#   scripts/eval_ckpt.sh [--dry-run] <recipe> --eval-load-tag <arm tag> [--eval-load-iter N]
+#   scripts/eval_ckpt.sh [--dry-run] <recipe> (--eval-load-tag <arm tag> [--eval-load-iter N] | --eval-base)
 #                        [--recipe-script <file>] [--seed S] [--run-tag T] [-- <driver args>]
-#   scripts/eval_ckpt.sh [--dry-run] <recipe> --eval-base [--recipe-script <file>] [--seed S] [--run-tag T] [-- <driver args>]
-#     <recipe>                 alfworld | scienceworld | webshop (the recipes with an eval_ckpt.py)
-#     --eval-load-tag <tag>    the arm whose checkpoint is decoded ($MILES_AGENT_RESULTS/<tag>/)
-#     --eval-load-iter N       the arm's save id (default: the one its latest_checkpointed_iteration.txt names now;
-#                              save ids are 0-based: a 150-step arm ends at iter_0000149)
-#     --eval-base              the HF weights of the policy (POLICY_MODEL / POLICY_HF) instead, rollout-only
-#     --recipe-script <file>   the recipe script whose flag surface applies: run.py (default) or opd.py (the OPD arms)
-#     --seed S                 the decode's seed (the driver's --seed)
-#     --run-tag T              this decode's own run tag (default eval_<arm tag | base>, plus _s<seed> with --seed)
-#     -- <driver args>         more driver flags, e.g. the --num-rollout an arm was trained with (the save-id bound)
-#     --dry-run                the entry's argv dry run: `DRY_RUN driver:` with the driver argv, nothing started
-#   Exactly one of --eval-load-tag / --eval-base. Every other knob is scripts/run_local.sh's (POLICY_MODEL, POLICY_HF,
-#   GYM_VENV_ROOT, AGENT_SERVER_URL, the roots, local.env); the pass ends with RUN_INNER_PASS, printed by run_local.sh.
+#     <recipe>                 alfworld | scienceworld | webshop
+#     --eval-load-tag <tag>    the arm to decode ($MILES_AGENT_RESULTS/<tag>/)
+#     --eval-load-iter N       its save id (default: the latest; 0-based: a 150-step arm ends at iter_0000149)
+#     --eval-base              the policy's HF weights (POLICY_MODEL / POLICY_HF) instead, rollout-only
+#     --recipe-script <file>   run.py (default) or opd.py (the OPD arms)
+#     --seed S                 the driver's --seed
+#     --run-tag T              default eval_<arm tag | base>, plus _s<seed> with --seed
+#     -- <driver args>         more driver flags, e.g. the --num-rollout the arm was trained with
+#     --dry-run                print `DRY_RUN driver:` with the driver argv, start nothing
+#   Other knobs are scripts/run_local.sh's; the pass ends with its RUN_INNER_PASS.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

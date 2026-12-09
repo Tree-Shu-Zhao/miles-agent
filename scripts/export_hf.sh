@@ -1,30 +1,22 @@
 #!/bin/bash
-# scripts/export_hf.sh — a saved torch_dist checkpoint of a run as an HF model dir (tools/convert_ckpt_to_hf.py): the
-# trained tensors in the origin's dtypes, the origin's own for what the trained model does not hold (a vision tower,
-# an MTP layer), the origin's config and tokenizer, checked against the origin (names, shapes, dtypes, how far each
-# tensor moved). CPU only; runs where miles imports (the image, or a machine with MILES_ROOT's dependencies).
+# scripts/export_hf.sh — a run's saved torch_dist checkpoint as an HF model dir (tools/convert_ckpt_to_hf.py): the
+# trained tensors, plus the origin's own for what the trained model lacks (a vision tower, an MTP layer) and its
+# config and tokenizer, checked against the origin. CPU only; needs miles importable.
 #
 #   scripts/export_hf.sh [--dry-run] <run tag | results dir> <iter | latest> <out dir>
 #                        [--origin-hf-dir D] [--model-args A] [--model-name N]
-#     <run tag | results dir>   $MILES_AGENT_RESULTS/<tag>, or a results dir (anything with a / in it)
-#     <iter | latest>           the save id (iter_<7 digits> under it), or the one latest_checkpointed_iteration.txt names
-#     <out dir>                 the HF dir written; <out dir>/.complete marks a finished export (already there: nothing
-#                               is redone, the script says so and exits 0)
-#   scripts/export_hf.sh [--dry-run]          the hook form, no positionals: ITER_DIR and OUT_DIR from the environment,
-#                                             HF_INPUT (set: an HF export the run wrote itself — miles --save-hf, a
-#                                             complete one with its .complete marker — is finished instead of
-#                                             converting ITER_DIR) and HF_ORIGIN (set: the origin) — the environment a
-#                                             job wrapper exports (docs/cluster.md, PROJECT_CONVERT_CMD)
-#   Gates (both forms): <iter dir>/.metadata exists (a torch_dist save) and the run's latest_checkpointed_iteration.txt
-#   names this save id or a later one — the tracker is Megatron's completion marker, an iter_ dir appears before its
-#   save is complete (the partial-checkpoint rule); the positional form needs the tracker, the hook form only when the
-#   run dir has one. The origin needs a config.json.
-#   Knobs: HF_MODEL_ARGS (miles' scripts/models/<name>.py, default qwen3.5-4B; --model-args wins), HF_MODEL_NAME (the
-#   converter's model family, default qwen3_5; --model-name wins), the origin default
-#   ${POLICY_HF:-$MILES_AGENT_MODELS/${POLICY_MODEL:-Qwen3.5-4B}} (--origin-hf-dir / HF_ORIGIN win), MILES_ROOT (the
-#   miles checkout: its converter tool, its model scripts, the converter's PYTHONPATH), PYTHON, local.env.
-#   --dry-run prints `DRY_RUN convert: <argv>` and exits 0 (a missing input is a WARN there). Ends with
-#   EXPORT_HF_OK out=<dir> iter=<n|hf> (plus already=1 when the .complete marker was there before).
+#     <run tag | results dir>   $MILES_AGENT_RESULTS/<tag>, or a path (anything with a / in it)
+#     <iter | latest>           the save id, or the one latest_checkpointed_iteration.txt names
+#     <out dir>                 the HF dir; <out dir>/.complete marks a finished export (then nothing is redone)
+#   scripts/export_hf.sh [--dry-run]    the hook form (docs/cluster.md, PROJECT_CONVERT_CMD): ITER_DIR, OUT_DIR,
+#                                       HF_INPUT (finish the run's own --save-hf export instead) and HF_ORIGIN from
+#                                       the environment
+#   A save is exported only when it is a torch_dist save (.metadata) and the run's latest_checkpointed_iteration.txt
+#   names it or a later one (an iter_ dir appears before its save is complete; the hook form checks only when the
+#   tracker exists).
+#   Knobs: HF_MODEL_ARGS (default qwen3.5-4B), HF_MODEL_NAME (default qwen3_5), the origin
+#   ${POLICY_HF:-$MILES_AGENT_MODELS/${POLICY_MODEL:-Qwen3.5-4B}}, MILES_ROOT, PYTHON, local.env.
+#   --dry-run prints `DRY_RUN convert: <argv>` and exits 0. Ends with EXPORT_HF_OK out=<dir> iter=<n|hf> [already=1].
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 

@@ -1,64 +1,22 @@
-"""WebShop resources server — Gymnasium protocol (/reset + /step), driven by env_loop_agent.
+"""WebShop resources server: Gymnasium protocol (/reset + /step), driven by env_loop_agent.
 
-Thin py3.13 nemo-gym adapter over the py3.10 WebShop engine server (which owns
-the catalog + Lucene/JVM search + spaCy reward; see env_servers/webshop/ and
-docs/webshop_integration.md for why the two are separate processes). The
-session/step/sweeper template is the shared agent_utils.session_gym; this
-adapter owns training-semantics presentation only:
-
-- /reset: proxy the engine, extract the goal instruction, render the initial
-  page + admissible actions as the opening observation. Per-episode identity
-  rides the /run body into here: ``goal_id`` (the goal's CONTENT id, see
-  agent_utils/webshop_goals.py — what the frozen datasets carry) or the legacy
-  positional ``task_id`` (engine list index), plus ``split``; the signed
-  session cookie is the episode handle thereafter. The engine resolves
-  ``goal_id`` itself and 400s an id it does not have: that is a dataset/engine
-  goal-set mismatch (a row error, surfaced as 400 here), never infra.
-- /step: read the FIRST ``act`` tool call in the model turn (structured
-  ``{"command": ...}``; no text parsing). An admissible command is proxied
-  UNCHANGED to the engine and the next page + admissible actions rendered.
-  Strict Gymnasium endings: terminated on the engine's ``done``, truncated at
-  ``max_episode_steps``. Reward is the raw WebShop score (``info.task_score``)
-  at the terminal step, 0 otherwise — the neutral env truth;
-  recipes/webshop/reward.py owns the binary/dense remap.
-- A non-admissible command (``invalid_action_feedback``): ``error`` (TCOD
-  protocol, default) spends the turn WITHOUT stepping the engine and shows
-  TCOD's error sentence as the observation (admissible list unchanged);
-  ``noop`` forwards it and WebShop's unchanged page is the feedback
-  (wstrain1/2). Either way it is counted in ``invalid_actions``.
-- A turn with no ``act`` call costs a step (format error counter) and returns
-  a retry hint; the engine is not stepped (there is no command).
-
-Failure semantics (user decision): env feedback — non-admissible or no-op
-actions, bad purchases, low scores — is never filtered or reshaped; it only
-drives counters (``invalid_actions``). Infrastructure failures (engine
-error/410/timeout, malformed engine payload) raise HTTP 502; the base evicts
-the session on the spot, env_loop_agent reports ``run_transport_failed`` and
-the trainer's dynamic-sampling filter drops the whole group for re-sampling.
-Row errors (no goal reference, an engine 400 for an unknown ``goal_id`` / bad
-``task_id``) raise HTTP 400 instead. The distinction is adapter-local: the
-engine client never retries a 4xx and the adapter's status/log line carries
-the engine's detail (which goal_id, which goals_digest), but downstream
-env_loop_agent raises on any non-2xx /reset, nemo-gym turns that into a /run
-500 and agent_bridge reports ``run_transport_failed`` = 1 exactly as for a
-wedged engine, so the group is dropped by the same filter and the wandb metric
-does not tell the two apart; the boot-time goals_digest gate is what keeps
-row errors from happening at all.
-Reserved search tokens (``<a>``/``<c>``/``<q>``/``<r>`` first in the query)
-crash the upstream engine code; they are never admissible here (under
-``noop`` the engine glue neutralizes them into the unchanged-page no-op).
-
-Page rendering (``observation_mode``) must match the engine's
---observation-mode: ``text_rich`` (TCOD / original baselines, default) or
-``text`` (verl-agent ``[SEP]`` form); see _format.py.
-
-Sessions whose episode is killed upstream (policy 400s, trainer aborts, /run
-timeouts) never see a terminal /step; a TTL sweeper closes them on the engine,
-and env_loop_agent POSTs /close best-effort on non-terminal exits.
-
-Unlike alfworld_env (heavy env resident in-process) this server holds no env
-state beyond a per-episode EngineSession handle, so it stays trivially
-horizontally-scalable; the engine tier owns concurrency (engine_workers).
+A thin py3.13 adapter over the py3.10 WebShop engine server (catalog, search, reward: env_servers/webshop/,
+docs/webshop_integration.md), built on agent_utils.session_gym; it owns the training-side presentation (_format.py).
+- /reset: proxies the engine and renders the first page with the admissible actions. The row names the goal by
+  ``goal_id`` (content id, agent_utils/webshop_goals.py) or the legacy ``task_id``, plus ``split``.
+- /step: the FIRST ``act`` tool call; an admissible command goes to the engine unchanged. Terminated on the engine's
+  ``done``, truncated at ``max_episode_steps``; the reward is the raw WebShop score at the terminal step
+  (recipes/webshop/reward.py remaps it).
+- A non-admissible command (``invalid_action_feedback``): ``error`` (TCOD, default) spends the turn without stepping
+  the engine and shows TCOD's error sentence; ``noop`` forwards it. Both count in ``invalid_actions``. A turn with no
+  ``act`` call costs a step and returns a retry hint. Reserved search tokens (``<a>``/``<c>``/``<q>``/``<r>``) are
+  never admissible: they crash the engine.
+- Failures: engine errors, timeouts and malformed payloads are a 502 (the session is evicted and the group dropped
+  via ``run_transport_failed``); row errors (no goal, an unknown ``goal_id``) are a 400, which looks the same
+  downstream, so the boot-time goals_digest gate is what keeps them from happening.
+- ``observation_mode`` must match the engine's --observation-mode (``text_rich``, the default, or ``text``).
+Sessions killed upstream are closed by the TTL sweeper; env_loop_agent POSTs /close on non-terminal exits. The server
+holds only a per-episode EngineSession handle, so it scales horizontally; the engine tier owns concurrency.
 """
 
 import asyncio

@@ -1,21 +1,11 @@
 """Generic chat-completions tool-calling episode driver with a per-request policy endpoint.
 
-Gym's simple_agent drives the same loop but (a) routes model calls to the
-statically configured model server, ignoring ``policy_base_url`` in the /run
-body, and (b) speaks /v1/responses — while RL trainers that record rollouts
-through a per-episode proxy (e.g. Miles' session server) record ONLY
-``POST {base}/v1/chat/completions``. This agent closes both gaps:
-
-- honors per-request ``policy_base_url`` (the pattern NeMo Gym PR #2166 added to
-  mini_swe_agent/mini_swe_agent_2);
-- runs the episode over chat completions: each structured ``tool_call`` is
-  POSTed to the resources-server route of the same name, the result is
-  appended as a ``tool`` message, and the final transcript goes to
-  POST /verify for the reward.
-
-/run returns a BaseVerifyResponse-shaped dict; a trainer-side adapter
-(e.g. miles_agent/agent_bridge.py) forwards its ``reward`` into
-``sample.metadata["reward"]``.
+Gym's simple_agent runs the same loop but calls the statically configured model server (ignoring the /run body's
+``policy_base_url``) over /v1/responses, while miles' session server records only ``POST {base}/v1/chat/completions``.
+This agent honors ``policy_base_url`` and runs the episode over chat completions: each ``tool_call`` is POSTed to the
+resources server's route of that name, its result appended as a ``tool`` message, and the transcript goes to
+POST /verify for the reward. /run returns a BaseVerifyResponse-shaped dict whose ``reward`` miles_agent/agent_bridge.py
+forwards into ``sample.metadata["reward"]``.
 """
 
 import json

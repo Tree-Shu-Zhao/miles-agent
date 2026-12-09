@@ -1,25 +1,11 @@
 #!/usr/bin/env bash
-# Build the SELF-CONTAINED py3.10 WebShop engine runtime under $WEBSHOP_HOME.
-# miles-agent depends on no other repo: this materializes everything from the
-# committed vendored fork (env_servers/webshop/webshop) plus gdown downloads.
-#
-# Layout it builds (WEBSHOP_HOME defaults to $MILES_AGENT_DATA/webshop when that
-# root is set, else /data/webshop; see defaults.sh):
-#   $WEBSHOP_HOME/env/                             conda/mamba env (py3.10 + JDK 11 + deps)
-#   $WEBSHOP_HOME/webshop/                         writable copy of the committed fork code
-#   $WEBSHOP_HOME/webshop/data/                    catalog (items_*.json, downloaded)
-#   $WEBSHOP_HOME/webshop/search_engine/indexes/   built Lucene index (symlink -> indexes_<mode>)
-# Nothing is written back into the committed tree; the copy under $WEBSHOP_HOME
-# is what launch_engine.sh serves (WEBSHOP_VENDOR / WEBSHOP_DATA_DIR).
-#
-# The env is a PREFIX env (conda -p) so its shebangs bake $WEBSHOP_HOME/env and
-# resolve unchanged when the data root is mounted into the container at the same path.
+# Build the self-contained py3.10 WebShop engine runtime under $WEBSHOP_HOME (default in defaults.sh) from the
+# vendored fork (env_servers/webshop/webshop) plus downloads: a prefix conda env (py3.10 + JDK 11) in env/, a
+# writable copy of the fork in webshop/, the catalog and the Lucene index. Nothing is written into the repo.
 #
 # Usage: [WEBSHOP_HOME=...] ./setup.sh [--full]
-#   default   1000-item catalog (items_*_1000.json) — fast to download and index.
-#   --full    full catalog (~6 GB downloads + long index build). The server's
-#             --small/--full flag (WEBSHOP_FULL) must match the mode last built here.
-# Idempotent: an existing env / downloads / index are skipped.
+#   default: the 1000-item catalog; --full: the full catalog (~6 GB, long index build). WEBSHOP_FULL must match
+#   the mode last built. Idempotent: an existing env, download or index is skipped.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

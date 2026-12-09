@@ -26,17 +26,18 @@ from miles_harbor.vanillux import (  # noqa: E402
     SUBMIT_MARKER,
     VanilluxAgent,
     bash_command,
+    first_call,
     observation,
-    tool_calls,
     truncate_observation,
 )
 
 
-def call(command, call_id="c1", name="bash"):
+def call(command, call_id="c1", name="bash", arguments=None):
+    """A tool call of ``command``; ``arguments`` (a raw string) instead of the JSON ``{"command": command}``."""
     return {
         "id": call_id,
         "type": "function",
-        "function": {"name": name, "arguments": json.dumps({"command": command})},
+        "function": {"name": name, "arguments": json.dumps({"command": command}) if arguments is None else arguments},
     }
 
 
@@ -184,61 +185,61 @@ async def test_a_run_keeps_the_shell_and_replays_each_reply_as_the_server_sent_i
     assert len(trajectory) == 7 and trajectory[-1]["tool_calls"][0]["id"] == "c3"
 
 
-async def test_a_reply_without_a_tool_call_ends_the_episode_unless_format_errors_are_answered(tmp_path, root):
-    _, _, _, outcome = await run_agent(tmp_path, root, [reply()])
-    assert (outcome.exit_status, outcome.submitted, outcome.steps) == ("no_tool_call", False, 0)
-    server, _, _, outcome = await run_agent(
-        tmp_path, root, [reply(), reply(call(f"echo {SUBMIT_MARKER}"))], format_error_feedback=True
-    )
-    assert outcome.submitted and server.requests[1]["messages"][-1] == {
-        "role": "user",
-        "content": vanillux.format_error_message(vanillux.NO_TOOL_CALL_ERROR),
-    }
+FORMAT_ERROR = {"role": "user", "content": vanillux.format_error_message(vanillux.NO_TOOL_CALL_ERROR)}
 
 
-async def test_every_bash_call_of_a_reply_is_a_step_and_the_step_limit_ends_the_run(tmp_path, root):
-    # TMax's rollout: a reply's calls run in order, each a step, each answered under its id
-    server, _, _, outcome = await run_agent(
-        tmp_path, root, [reply(call("echo a"), call("echo b", "c2")), reply(call("echo c", "c3"))], max_steps=3
-    )
-    assert (outcome.exit_status, outcome.steps) == ("step_limit", 3) and len(server.requests) == 2
+@pytest.mark.parametrize(
+    "bad",
+    [
+        reply(),  # no call
+        reply(call("echo a", name="python"), call("echo a", "c2")),  # another tool's first: the bash call after it too
+        reply(call("", arguments="{oops"), call("echo a", "c2")),  # arguments no JSON
+        reply(call("", arguments='["echo a"]')),  # arguments no JSON object
+        reply(call("", arguments="")),  # no arguments
+        reply(call("", arguments='{"command": ["echo", "a"]}')),  # a command no string
+    ],
+)
+async def test_a_reply_whose_first_call_is_no_bash_call_is_a_format_error_step_and_the_episode_goes_on(
+    tmp_path, root, bad
+):
+    # TMax v1.1's rollout and Vanillux2Agent: the format-error message as a user message, a step, nothing run
+    replies = [bad, reply(call(f"echo {SUBMIT_MARKER}", "c3"))]
+    server, environment, _, outcome = await run_agent(tmp_path, root, replies)
+    assert (outcome.exit_status, outcome.submitted, outcome.steps) == ("submitted", True, 2)
+    assert server.requests[1]["messages"][-2:] == [bad["choices"][0]["message"], FORMAT_ERROR]
+    assert len(environment.commands) == 2  # the setup, the submit
+    status = json.loads((tmp_path / "agent" / vanillux.STATUS_FILE).read_text())
+    assert (status["format_errors"], status["model_calls"]) == (1, 2)
+
+
+async def test_format_errors_in_a_row_end_only_at_the_step_limit(tmp_path, root):
+    server, environment, _, outcome = await run_agent(tmp_path, root, [reply(), reply(), reply()], max_steps=3)
+    assert (outcome.exit_status, outcome.steps) == ("step_limit", 3) and len(server.requests) == 3
+    assert len(environment.commands) == 1
+
+
+async def test_only_a_replys_first_call_runs_its_other_calls_unanswered(tmp_path, root):
+    # TMax v1.1's rollout: a reply is one step, its first call's; the reply stays as the server sent it
+    replies = [reply(call("echo a"), call("echo b", "c2"), call(f"echo {SUBMIT_MARKER}", "c3")), reply(call("echo c"))]
+    server, environment, _, outcome = await run_agent(tmp_path, root, replies, max_steps=2)
+    assert (outcome.exit_status, outcome.steps) == ("step_limit", 2) and len(server.requests) == 2
     assert server.requests[1]["messages"][-2:] == [
+        replies[0]["choices"][0]["message"],
         {"role": "tool", "tool_call_id": "c1", "content": "a\n\n\n(exit_code=0)"},
-        {"role": "tool", "tool_call_id": "c2", "content": "b\n\n\n(exit_code=0)"},
     ]
-    # the calls past the limit do not run; a submit in a later call submits
-    _, environment, _, outcome = await run_agent(
-        tmp_path, root, [reply(call("echo a"), call("echo b", "c2"), call("echo z", "c3"))], max_steps=2
-    )
-    assert (outcome.exit_status, outcome.steps) == ("step_limit", 2) and len(environment.commands) == 3  # setup too
-    _, _, _, outcome = await run_agent(tmp_path, root, [reply(call("echo a"), call(f"echo {SUBMIT_MARKER}", "c2"))])
+    assert len(environment.commands) == 3  # the setup, echo a, echo c: the submit in the third call never ran
+
+
+@pytest.mark.parametrize("arguments", ['{"command": ""}', "{}"])
+async def test_a_bash_call_without_a_command_runs_an_empty_one(tmp_path, root, arguments):
+    replies = [reply(call("", arguments=arguments)), reply(call(f"echo {SUBMIT_MARKER}", "c2"))]
+    server, _, _, outcome = await run_agent(tmp_path, root, replies)
     assert (outcome.exit_status, outcome.steps) == ("submitted", 2)
-
-
-async def test_another_tool_ends_the_episode_unless_format_errors_are_answered(tmp_path, root):
-    # TMax trains on the bash calls alone: a reply with only another tool's call has none
-    _, _, _, outcome = await run_agent(tmp_path, root, [reply(call("x", name="python"))])
-    assert (outcome.exit_status, outcome.steps) == ("no_tool_call", 0)
-    # beside a bash call it is passed over
-    replies = [reply(call("x", name="python"), call("echo a", "c2")), reply(call("echo b", "c3"))]
-    server, _, _, outcome = await run_agent(tmp_path, root, replies, max_steps=2)
-    assert (outcome.exit_status, outcome.steps) == ("step_limit", 2)
-    answer = {"role": "tool", "tool_call_id": "c2", "content": "a\n\n\n(exit_code=0)"}
-    assert server.requests[1]["messages"][-1] == answer
-    # answered (evaluation): the format error under its id, a step, then the reply's bash calls
-    replies = [reply(call("x", name="python"), call("echo a", "c2")), reply(call("echo b", "c3"))]
-    server, _, _, outcome = await run_agent(tmp_path, root, replies, max_steps=2, format_error_feedback=True)
-    assert (outcome.exit_status, outcome.steps) == ("step_limit", 2) and len(server.requests) == 1
-    assert server.requests[0]["messages"][-1]["role"] == "user"
-    trajectory = json.loads((tmp_path / "agent" / "trajectory.json").read_text())
-    assert trajectory[-2:] == [
-        {
-            "role": "tool",
-            "tool_call_id": "c1",
-            "content": vanillux.format_error_message("Unknown tool 'python'. The only available tool is `bash`."),
-        },
-        answer,
-    ]
+    assert server.requests[1]["messages"][-1] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": "(no output)\n\n(exit_code=0)",
+    }
 
 
 async def test_the_context_budget_shrinks_each_reply_and_ends_the_run(tmp_path, root):
@@ -259,15 +260,56 @@ async def test_the_context_budget_shrinks_each_reply_and_ends_the_run(tmp_path, 
     assert (outcome.exit_status, outcome.steps) == ("context", 0)
 
 
-async def test_a_command_past_its_timeout_is_told_so(tmp_path, root):
-    server, environment, _, outcome = await run_agent(
-        tmp_path, root, [reply(call("echo started; sleep 5")), reply(call(f"echo {SUBMIT_MARKER}"))], command_timeout=1
+def trajectory(tmp_path):
+    return json.loads((tmp_path / "agent" / vanillux.TRAJECTORY_FILE).read_text())
+
+
+async def test_a_command_past_its_timeout_ends_the_episode_unsubmitted(tmp_path, root):
+    # TMax v1.1: the episode ends at once, reward 0 (a submit in the same output too: the timeout first)
+    replies = [reply(call("echo a")), reply(call(f"echo {SUBMIT_MARKER}; sleep 5", "c2")), reply(call("echo c"))]
+    server, environment, _, outcome = await run_agent(tmp_path, root, replies, command_timeout=1)
+    assert (outcome.exit_status, outcome.submitted, outcome.steps) == ("command_timeout", False, 2)
+    assert len(server.requests) == 2
+    # the timed-out step's observation, which the model never sees, in the trajectory alone
+    assert trajectory(tmp_path)[-1] == {
+        "role": "tool",
+        "tool_call_id": "c2",
+        "content": f"{SUBMIT_MARKER}\n\nCommand timed out after 1s.\n\n\n(exit_code=124)",
+    }
+    command, timeout_sec = environment.commands[2]
+    mark = re.search(rf"{re.escape(vanillux.EXIT_MARK_PREFIX)}[0-9a-f]{{32}}", command).group(0)
+    assert (command, timeout_sec) == (bash_command(f"echo {SUBMIT_MARKER}; sleep 5", 1, mark), 31)
+    assert environment.commands[3] == (vanillux.exit_mark_probe(mark), 60)
+
+
+@pytest.mark.parametrize("command", ["exit 124", "(exit 124)", "timeout 1 sleep 5"])
+async def test_an_exit_124_of_the_commands_own_is_no_timeout(tmp_path, root, command):
+    # TMax v1.1's mark: the command's own 124 (a `timeout` it ran, as the prompt asks) is its exit code alone
+    replies = [reply(call(f"echo a; {command}")), reply(call(f"echo {SUBMIT_MARKER}", "c2"))]
+    server, _, _, outcome = await run_agent(tmp_path, root, replies, command_timeout=10)
+    assert (outcome.exit_status, outcome.steps) == ("submitted", 2)
+    assert server.requests[1]["messages"][-1]["content"] == "a\n\n\n(exit_code=124)"
+    assert not list((root / "tmp").glob(".swerl_vanillux_exit.*"))  # the probe took the mark away
+
+
+async def test_harbors_exec_timing_out_is_a_command_timeout(tmp_path, root):
+    class Stuck(Environment):
+        async def exec(self, command, **kwargs):
+            if "echo a" in command:
+                raise RuntimeError("Command timed out after 11 seconds")
+            return await super().exec(command, **kwargs)
+
+    server = Server([reply(call("echo a"))])
+    agent = VanilluxAgent(
+        logs_dir=tmp_path / "agent",
+        model_name="model",
+        extra_env={"OPENAI_BASE_URL": server.url, "OPENAI_API_KEY": "EMPTY"},
     )
-    assert outcome.submitted
-    assert server.requests[1]["messages"][-1]["content"] == (
-        "started\n\nCommand timed out after 1s.\n\n\n(exit_code=124)"
-    )
-    assert environment.commands[1] == (bash_command("echo started; sleep 5", 1), 31)
+    environment = Stuck(root)
+    await agent.setup(environment)
+    await agent.run("Do the task.", environment, AgentContext())
+    server.httpd.shutdown()
+    assert VanilluxAgent.outcome(tmp_path / "agent") == Outcome("command_timeout", False, 1)
 
 
 async def test_stderr_follows_stdout_as_tmax_puts_them_when_the_backend_gives_them_apart(tmp_path, root):
@@ -277,11 +319,10 @@ async def test_stderr_follows_stdout_as_tmax_puts_them_when_the_backend_gives_th
         reply(call("echo out; echo err >&2; exit 2")),
         reply(call("echo err >&2", "c2")),
         reply(call("echo started; echo warn >&2; sleep 5", "c3")),
-        reply(call(f"echo {SUBMIT_MARKER}", "c4")),
     ]
-    server, _, _, outcome = await run_agent(tmp_path, root, replies, apart=True, command_timeout=1)
-    assert outcome.submitted
-    assert [m["content"] for m in server.requests[3]["messages"] if m["role"] == "tool"] == [
+    _, _, _, outcome = await run_agent(tmp_path, root, replies, apart=True, command_timeout=1)
+    assert outcome.exit_status == "command_timeout"
+    assert [m["content"] for m in trajectory(tmp_path) if m["role"] == "tool"] == [
         "out\n\nerr\n\n\n(exit_code=2)",
         "err\n\n\n(exit_code=0)",
         "started\n\nCommand timed out after 1s.\nwarn\n\n\n(exit_code=124)",
@@ -309,11 +350,24 @@ def test_observations_cut_long_outputs_as_mini_swe_agent_does():
     assert cut.endswith("b" * 5000) and observation("", 0) == "(no output)\n\n(exit_code=0)"
 
 
-def test_a_replys_calls_are_its_steps():
-    message = {"tool_calls": [call("ls"), call("x", "c2", name="python"), call("pwd", "c3")]}
-    assert tool_calls(message) == ([("c1", {"command": "ls"}), ("c3", {"command": "pwd"})], [("c2", "python")])
-    bad = {"tool_calls": [{"id": "c", "function": {"name": "bash", "arguments": "{oops"}}]}
-    assert tool_calls(bad) == ([], []) and tool_calls({"content": "x"}) == ([], [])
+def test_a_replys_step_is_its_first_call_when_that_is_a_bash_call():
+    assert first_call({"tool_calls": [call("ls"), call("x", "c2", name="python")]}) == ("c1", {"command": "ls"})
+    assert first_call({"tool_calls": [call("", arguments="{}")]}) == ("c1", {})
+    assert first_call({"tool_calls": [{"id": "c", "function": {"name": "bash", "arguments": {"command": "ls"}}}]}) == (
+        "c",
+        {"command": "ls"},
+    )
+    for bad in (
+        {"content": "x"},
+        {"tool_calls": []},
+        {"tool_calls": [call("x", name="python"), call("ls", "c2")]},
+        {"tool_calls": [call("", arguments="{oops"), call("ls", "c2")]},
+        {"tool_calls": [call("", arguments="")]},
+        {"tool_calls": [call("", arguments="3")]},
+        {"tool_calls": [call("", arguments='{"command": 3}')]},
+        {"tool_calls": [{"id": "c", "function": {"name": "bash"}}]},
+    ):
+        assert first_call(bad) is None, bad
 
 
 def test_harbor_loads_it_by_import_path_with_the_endpoint_env(tmp_path):

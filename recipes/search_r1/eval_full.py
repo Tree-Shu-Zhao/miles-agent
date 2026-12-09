@@ -1,28 +1,16 @@
 # pyright: reportMissingImports=false
-"""Eval-only launcher: run the FULL wiki_search test set (51,713 rows) against
-one saved checkpoint, reusing run.py's science config verbatim.
+"""Eval-only launcher: the FULL wiki_search test set (51,713 rows) against one saved checkpoint, with run.py's config.
 
-Glue only — imports run.py and changes exactly three things at launch time:
-1. --num-rollout 0 (train.py's eval-only special case; train_async.py has no
-   such branch, so this only works with --topology colocated_1n),
-2. the --eval-prompt-data slices: 893-row validation offsets -> full test.jsonl
-   source-block offsets (same block order, verified),
-3. appends --load <save_dir>, where save_dir is prepared as a "load view":
-   a symlink to the chosen iter_NNNNNNN of the source run plus a
-   latest_checkpointed_iteration.txt pinning that iteration (Megatron only
-   loads whatever the tracker in --load names — this is how you load a
-   non-latest checkpoint without touching the source run's tracker).
-
-train.py pushes weights to the engines BEFORE the eval-only branch ("always
-update weight first so that sglang has the loaded weights from training"), so
-the eval genuinely scores the --load'ed checkpoint.
+It changes three things: --num-rollout 0 (train.py's eval-only branch, so colocated_1n only); the eval slices become
+the full test.jsonl's source-block offsets; and --load <save_dir>, a "load view" (a symlink to the chosen iter_NNNNNNN
+plus a tracker pinning it), so a non-latest checkpoint loads without touching the source run's tracker. train.py
+pushes the loaded weights to the engines before its eval-only branch.
 
 Usage (RUN_SCRIPT=eval_full.py on the training entry):
     python3 eval_full.py --topology colocated_1n \
         --save-dir $MILES_AGENT_RESULTS/evalfull_colo399/ ... \
         --eval-load-tag colo1n_r3 --eval-load-iter 399
-    # the full test set comes from --full-test-jsonl, else $WIKI_SEARCH_DATA/test.jsonl (the entry's export),
-    # else <MILES_AGENT_DATA>/wiki_search/test.jsonl
+    # test set: --full-test-jsonl, else $WIKI_SEARCH_DATA/test.jsonl, else <MILES_AGENT_DATA>/wiki_search/test.jsonl
 """
 
 import os
