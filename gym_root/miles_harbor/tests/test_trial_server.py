@@ -68,6 +68,7 @@ class FakeTrial:
     # the agent writes to /logs/verifier, the result
     gate: asyncio.Event | None = None
     info: dict | None = {"exit_status": "Submitted", "model_stats": {"api_calls": 12}}
+    messages: list = []
     status: dict | None = None
     planted: dict[str, str] = {}
     result = harbor_result()
@@ -107,7 +108,7 @@ class FakeTrial:
             raise
         if FakeTrial.info is not None:
             (agent_dir / "mini-swe-agent.trajectory.json").write_text(
-                json.dumps({"info": FakeTrial.info, "messages": []})
+                json.dumps({"info": FakeTrial.info, "messages": FakeTrial.messages})
             )
         if FakeTrial.status is not None:
             (agent_dir / "vanillux.json").write_text(json.dumps(FakeTrial.status))
@@ -131,6 +132,7 @@ def fake_trial(monkeypatch):
     FakeTrial.created, FakeTrial.gate, FakeTrial.cancelled = [], None, 0
     FakeTrial.info = {"exit_status": "Submitted", "model_stats": {"api_calls": 12}}
     FakeTrial.status, FakeTrial.planted, FakeTrial.seen_by_tests = None, {}, None
+    FakeTrial.messages = []
     FakeTrial.result = harbor_result()
     _fake_backend.CALLS.clear()
     monkeypatch.setattr(trial_server, "Trial", FakeTrial)
@@ -380,6 +382,27 @@ async def test_a_graded_trial_answers_its_reward_and_how_it_ended(server, config
         record["task"] == "django__django-15098" and record["reward"] == 1.0 and record["exit_status"] == "Submitted"
     )
     assert not (config.trials_dir / trial.config.trial_name).exists()
+
+
+async def test_the_agents_chat_is_answered_only_when_asked(server, config):
+    """agent_bridge asks (return_messages) for the OPD dump and trajectory-viewer's writer: the chat is read from
+    the agent's trajectory before the trial dir goes; otherwise the answer stays numbers only."""
+    FakeTrial.messages = [{"role": "user", "content": "fix it"}, {"role": "assistant", "content": "done"}]
+    asked = await server.run(body(return_messages=True))
+    assert asked["messages"] == FakeTrial.messages and asked["reward"] == 1.0
+    plain = await server.run(body())
+    assert "messages" not in plain
+    assert not any(config.trials_dir.iterdir())
+
+
+def test_vanillux_reads_its_chat_from_its_trajectory_file(tmp_path):
+    from miles_harbor.vanillux import TRAJECTORY_FILE, VanilluxAgent
+
+    assert VanilluxAgent.messages(tmp_path) is None
+    (tmp_path / TRAJECTORY_FILE).write_text(json.dumps([{"role": "system", "content": "s"}]))
+    assert VanilluxAgent.messages(tmp_path) == [{"role": "system", "content": "s"}]
+    (tmp_path / TRAJECTORY_FILE).write_text("{not json")
+    assert VanilluxAgent.messages(tmp_path) is None
 
 
 def trial_lines(caplog):

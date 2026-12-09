@@ -155,6 +155,15 @@ class MiniSweAgent(Preinstalled, HarborMiniSweAgent):
             steps=calls if isinstance(calls, int) else None,
         )
 
+    @staticmethod
+    def messages(agent_dir: Path) -> list[dict[str, Any]] | None:
+        """The chat mini-swe-agent's trajectory keeps (its "messages"), or None."""
+        try:
+            messages = json.loads((agent_dir / "mini-swe-agent.trajectory.json").read_text()).get("messages")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return messages if isinstance(messages, list) else None
+
 
 # after the classes it imports from here: a harness of its own module (vanillux) takes Endpoint and Outcome from
 # harness_api, not from this module

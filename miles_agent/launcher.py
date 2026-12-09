@@ -285,6 +285,12 @@ class LaunchArgs(U.ExecuteTrainConfig):
     # by agent_bridge for the transcript. Under --mode debug_rollout_only the run
     # neither evaluates nor saves (_pilot_dump).
     opd_dump: bool = False
+    # trajectory-viewer (the post-training dashboard): every training episode of the run, kept and dropped groups,
+    # with the agent's chat, in the dashboard's contract v1 under <tv_dir>/<run id> (miles_agent/tv_writer.py),
+    # for its shipper (tv-ship) to send. The actors learn it as TV_DIR and TV_RUN_ID. "" = off.
+    tv_dir: str = ""
+    # the run's id on the dashboard; "" = the save dir's name (one save dir is one run, as for wandb_run_id)
+    tv_run_id: str = ""
 
     # Raw miles flags appended verbatim to the train command (after every
     # block, so they win arg-parse precedence). For one-off experiments;
@@ -1056,6 +1062,11 @@ def build_train_args(args: BaseScriptArgs, spec: RecipeSpec) -> str:
     )
 
 
+def tv_run_id(args: LaunchArgs) -> str:
+    """The run's id on trajectory-viewer: --tv-run-id, else the save dir's name."""
+    return args.tv_run_id or os.path.basename(args.save_dir.rstrip("/")) or "run"
+
+
 def build_extra_env_vars(args: LaunchArgs, spec: RecipeSpec) -> dict[str, str]:
     extra_env_vars = {
         # recipe dir: bare recipe modules (reward.shape); REPO_ROOT: the
@@ -1074,6 +1085,14 @@ def build_extra_env_vars(args: LaunchArgs, spec: RecipeSpec) -> dict[str, str]:
         extra_env_vars["REWARD_SHAPING_PATH"] = "miles_agent.opd.zero_shape"
     if args.opd_dump:
         extra_env_vars["MILES_OPD_DUMP_DIR"] = os.path.join(args.save_dir.rstrip("/"), "opd_dump")
+    if args.tv_dir:
+        run_id = tv_run_id(args)
+        extra_env_vars["TV_DIR"] = os.path.join(args.tv_dir.rstrip("/"), run_id)
+        extra_env_vars["TV_RUN_ID"] = run_id
+        # what the job says about the run for the dashboard: its reference recipe, cluster, job, name, env
+        for key in ("TV_REFERENCE", "TV_CLUSTER", "TV_JOB_ID", "TV_RUN_NAME", "TV_ENV"):
+            if os.environ.get(key):
+                extra_env_vars[key] = os.environ[key]
     if spec.run_timeout_s is not None:
         extra_env_vars["AGENT_RUN_TIMEOUT"] = str(spec.run_timeout_s)
     # The wandb run lives in the ray driver, which receives every actor's

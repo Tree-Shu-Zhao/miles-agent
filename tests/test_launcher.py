@@ -1226,6 +1226,18 @@ def test_opd_generate_fn_switch(stubs):
     assert f"--custom-generate-function-path {stock} " in session and opd not in session
 
 
+def test_tv_env_vars(stubs, monkeypatch):
+    """--tv-dir: the actors write trajectory-viewer's files under <tv_dir>/<run id>, the run id the save dir's name
+    unless --tv-run-id names it; the job's TV_* facts about the run pass through. Off by default."""
+    env = _run(stubs, "alfworld")["extra_env_vars"]
+    assert not any(key.startswith("TV_") for key in env)
+    monkeypatch.setenv("TV_REFERENCE", "tmax-v1.1")
+    env = _run(stubs, "alfworld", tv_dir="/p/tv/", save_dir="/r/miles-x1/")["extra_env_vars"]
+    assert env["TV_DIR"] == "/p/tv/miles-x1" and env["TV_RUN_ID"] == "miles-x1" and env["TV_REFERENCE"] == "tmax-v1.1"
+    env = _run(stubs, "alfworld", tv_dir="/p/tv", tv_run_id="named", save_dir="/r/miles-x1")["extra_env_vars"]
+    assert env["TV_DIR"] == "/p/tv/named" and env["TV_RUN_ID"] == "named"
+
+
 def test_opd_env_vars(stubs):
     """The opd arm's actors read zero_shape as the shaping plugin (the task reward trains as 0 while the env score
     stays in eval/* and rollout/episode_raw_reward) and the dump dir only under --opd-dump."""

@@ -158,3 +158,20 @@ def test_reward_key_resolution(df):
     group = [_Sample(0.0), _Sample(1.0)]
     assert df.check_no_aborted_nonzero_std(scalar_args, group).keep
     assert df.check_no_aborted_nonzero_std(scalar_args, [_Sample(0.5), _Sample(0.5)]).reason == "zero_std_0.5"
+
+
+# ---------------------------------------------------------------- dropped groups reach trajectory-viewer's writer
+
+
+def test_each_dropped_group_is_recorded_once_for_the_dashboard(df, monkeypatch):
+    seen = []
+    monkeypatch.setattr(df.tv_writer, "record_drop", lambda samples, reason: seen.append((len(samples), reason)))
+    failed = [_Sample(_r(0.0), transport_failed=1.0), _Sample(_r(1.0))]
+    flat = [_Sample(_r(1.0)), _Sample(_r(1.0))]
+    kept = [_Sample(_r(0.0)), _Sample(_r(1.0))]
+    # the composite filter calls the transport-failure one inside: still one record per dropped group
+    assert not df.check_no_aborted_no_transport_failure_nonzero_std(ARGS, failed).keep
+    assert not df.check_no_aborted_no_transport_failure_nonzero_std(ARGS, flat).keep
+    assert df.check_no_aborted_no_transport_failure_nonzero_std(ARGS, kept).keep
+    assert not df.check_no_aborted_nonzero_std(ARGS, [_Sample(_r(0.0), status=ABORTED), _Sample(_r(1.0))]).keep
+    assert seen == [(2, "group_has_transport_failure"), (2, "zero_std_1.0"), (2, "group_has_aborted")]

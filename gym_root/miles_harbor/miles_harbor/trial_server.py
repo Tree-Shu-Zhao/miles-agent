@@ -482,8 +482,12 @@ class TrialServer:
                 **metrics,
             },
         )
+        # the agent's chat, when the client keeps it (agent_bridge: the OPD dump, trajectory-viewer's writer); read
+        # before the trial dir goes
+        messages = await asyncio.to_thread(harness.messages, trial_dir / "agent") if body.get("return_messages") else None
         await self._done(trial_dir)
         return {
+            **({"messages": messages} if messages is not None else {}),
             "reward": reward,
             **metrics,
             "aborted": 0.0,

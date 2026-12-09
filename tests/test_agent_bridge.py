@@ -87,6 +87,26 @@ def test_build_run_body_translates_sampling_to_the_responses_dialect():
     assert agent_bridge.build_run_body("http://s:1", [{"role": "user", "content": "x"}], {}, {})["responses_create_params"]["input"] == [{"role": "user", "content": "x"}]
 
 
+def test_the_chat_is_asked_for_only_when_the_dump_or_the_dashboard_writer_keeps_it(monkeypatch):
+    monkeypatch.delenv("MILES_OPD_DUMP_DIR", raising=False)
+    monkeypatch.delenv("TV_DIR", raising=False)
+    assert "return_messages" not in agent_bridge.build_run_body("http://s:1", "q", {}, {})
+    for var in ("MILES_OPD_DUMP_DIR", "TV_DIR"):
+        monkeypatch.setenv(var, "/d")
+        assert agent_bridge.build_run_body("http://s:1", "q", {}, {})["return_messages"] is True
+        monkeypatch.delenv(var)
+
+
+async def test_run_keeps_the_chat_for_the_dashboard_writer(monkeypatch):
+    def handler(request):
+        return httpx.Response(200, json={"reward": 0.0, "messages": [{"role": "user", "content": "q"}]})
+    monkeypatch.delenv("MILES_OPD_DUMP_DIR", raising=False)
+    monkeypatch.setenv("TV_DIR", "/d")
+    b = _bridge_with_transport(monkeypatch, handler)
+    out = await b.run("http://s:1", "q", {}, {})
+    assert out[agent_bridge.TRANSCRIPT_KEY] == [{"role": "user", "content": "q"}]
+
+
 async def test_run_forwards_numeric_counters_and_agent_metrics(monkeypatch):
     def handler(request):
         return httpx.Response(200, json={"reward": 1.0, "tool_errors_env_timeout": 2, "ok": True, "name": "x",

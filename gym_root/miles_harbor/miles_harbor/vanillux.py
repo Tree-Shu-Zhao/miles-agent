@@ -337,6 +337,15 @@ class VanilluxAgent(BaseAgent):
             steps=steps if isinstance(steps, int) else None,
         )
 
+    @staticmethod
+    def messages(agent_dir: Path) -> list[dict[str, Any]] | None:
+        """The run's chat as it went to the model (TRAJECTORY_FILE), or None when it is not there."""
+        try:
+            messages = json.loads((agent_dir / TRAJECTORY_FILE).read_text())
+        except (OSError, ValueError):
+            return None
+        return messages if isinstance(messages, list) else None
+
     async def setup(self, environment: BaseEnvironment) -> None:
         result = await environment.exec(command=PREPARE, timeout_sec=60)
         if result.return_code != 0:

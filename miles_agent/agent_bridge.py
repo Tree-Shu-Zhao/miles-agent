@@ -12,6 +12,7 @@ Env vars:
                       episode goes to the one with the fewest in flight, an abort to all.
   AGENT_RUN_TIMEOUT   wall-clock cap in seconds for one /run call (default 600).
   MILES_OPD_DUMP_DIR  set for the OPD pilot dump: the agent's ``messages`` are forwarded as metadata[TRANSCRIPT_KEY].
+  TV_DIR              set for trajectory-viewer's writer (miles_agent.tv_writer): the same.
 """
 
 import asyncio
@@ -89,11 +90,20 @@ def build_run_body(
     # extras (expected_answer, test_cases, ...) flow through without this
     # adapter naming them. Reserved keys come last so metadata cannot override them.
     extras = {k: v for k, v in metadata.items() if k != "tools"}
-    return {
+    body = {
         **extras,
         "responses_create_params": params,
         "policy_base_url": _resolve_session_url(base_url),
     }
+    if wants_transcript():
+        # a Harbor trial server answers with its agent's chat only when asked (an agent that ignores it: no harm)
+        body["return_messages"] = True
+    return body
+
+
+def wants_transcript() -> bool:
+    """The OPD dump and trajectory-viewer's writer keep the agent's chat (metadata[TRANSCRIPT_KEY])."""
+    return bool(os.getenv("MILES_OPD_DUMP_DIR") or os.getenv("TV_DIR"))
 
 
 async def abort(args: Any) -> None:
@@ -172,6 +182,6 @@ async def run(
             for key, value in response["agent_metrics"].items()
             if isinstance(value, (int, float)) and not isinstance(value, bool)
         }
-    if os.getenv("MILES_OPD_DUMP_DIR") and response.get("messages") is not None:
+    if wants_transcript() and response.get("messages") is not None:
         result[TRANSCRIPT_KEY] = response["messages"]
     return result
